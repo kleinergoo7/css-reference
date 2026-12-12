@@ -87,6 +87,7 @@ projects={
 		'vgui2/vgui_surfacelib',
 		'vguimatsurface',
 		'video',
+		'video/video_bink',
 		'vphysics',
 		'vpklib',
 		'vstdlib',
@@ -415,10 +416,15 @@ def check_deps(conf):
 				conf.check_cfg(package='libjpeg', uselib_store='JPEG', args=['--cflags', '--libs'])
 				conf.check_cfg(package='libpng', uselib_store='PNG', args=['--cflags', '--libs'])
 				conf.check_cfg(package='libcurl', uselib_store='CURL', args=['--cflags', '--libs'])
+				conf.check_cfg(package='libavcodec', uselib_store='AVCODEC', args=['--cflags', '--libs'])
+				conf.check_cfg(package='libavutil', uselib_store='AVUTIL', args=['--cflags', '--libs'])
+				conf.check_cfg(package='libavformat', uselib_store='AVFORMAT', args=['--cflags', '--libs'])
 			conf.check_cfg(package='zlib', uselib_store='ZLIB', args=['--cflags', '--libs'])
 
 			if conf.options.OPUS:
 				conf.check_cfg(package='opus', uselib_store='OPUS', args=['--cflags', '--libs'])
+				conf.check_cfg(package='celt', uselib_store='CELT', args=['--cflags', '--libs'])
+				conf.check_cfg(package='speex', uselib_store='SPEEX', args=['--cflags', '--libs'])
 
 			if conf.options.DXVK:
 				conf.check_cfg(package='dxvk-d3d9', uselib_store='DXVK', args=['--cflags', '--libs'])
@@ -501,7 +507,7 @@ def configure(conf):
 		projects['game'] += ['utils/bzip2']
 		projects['dedicated'] += ['utils/bzip2']
 	if conf.options.OPUS or conf.env.DEST_OS == 'android':
-		projects['game'] += ['engine/voice_codecs/opus']
+		projects['game'] += ['engine/voice_codecs/opus', 'engine/voice_codecs/celt', 'engine/voice_codecs/speex']
 
 	if conf.options.DISABLE_WARNS:
 		compiler_optional_flags = ['-w']
@@ -702,7 +708,7 @@ def build(bld):
 		bld.install_files(bld.env.LIBDIR, [libcurl_path])
 
 	if bld.env.OPUS or bld.env.DEST_OS == 'android':
-		projects['game'] += ['engine/voice_codecs/opus']
+		projects['game'] += ['engine/voice_codecs/opus', 'engine/voice_codecs/celt', 'engine/voice_codecs/speex']
 
 	if bld.env.TESTS:
 		bld.add_subproject(projects['tests'])

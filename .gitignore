@@ -52,3 +52,9 @@ masterserver/*.crt
 css_enhanced.*
 generated_das_binding/
 
+# Local build/install/runtime dirs (never commit) — added 2026-12-12 for css-reference push
+out-*/
+out-client/
+run-togl/
+run-ded/
+gamedata/
