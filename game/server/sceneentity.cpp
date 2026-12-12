@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include <stdarg.h>
 #include "baseflex.h"
 #include "entitylist.h"

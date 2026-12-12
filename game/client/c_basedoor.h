@@ -4,8 +4,6 @@
 //
 // $NoKeywords: $
 //=============================================================================//
-#include "css_enhanced/c_basetoggle.h"
-#include "predictable_entity.h"
 #if !defined( C_BASEDOOR_H )
 #define C_BASEDOOR_H
 #ifdef _WIN32
@@ -18,15 +16,14 @@
 #define CBaseDoor C_BaseDoor
 #endif
 
-class C_BaseDoor : public C_BaseToggle
+class C_BaseDoor : public C_BaseEntity
 {
 public:
-	DECLARE_CLASS( C_BaseDoor, C_BaseToggle );
-	DECLARE_NETWORKCLASS();
-	DECLARE_PREDICTABLE();
+	DECLARE_CLASS( C_BaseDoor, C_BaseEntity );
+	DECLARE_CLIENTCLASS();
 
 	C_BaseDoor( void );
-	virtual ~C_BaseDoor( void );
+	~C_BaseDoor( void );
 
 public:
 	float		m_flWaveHeight;

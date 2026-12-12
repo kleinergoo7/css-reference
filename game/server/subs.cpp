@@ -158,13 +158,6 @@ END_DATADESC()
 
 extern void SendProxy_ClassName( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID );
 
-// send table [[For CSS_ENHANCED]]
-IMPLEMENT_SERVERCLASS_ST(CBaseToggle, DT_BaseToggle)
-	SendPropStringT(SENDINFO(m_sMaster)),
-	SendPropStringT(SENDINFO(m_iszDamageFilterName)),
-	SendPropInt(SENDINFO(m_spawnflags))
-END_SEND_TABLE();
-
 CBaseToggle::CBaseToggle()
 {
 #ifdef _DEBUG
@@ -195,7 +188,7 @@ bool CBaseToggle::KeyValue( const char *szKeyName, const char *szValue )
 	}
 	else if (FStrEq(szKeyName, "master"))
 	{
-		m_sMaster.GetForModify() = AllocPooledString(szValue);
+		m_sMaster = AllocPooledString(szValue);
 	}
 	else if (FStrEq(szKeyName, "distance"))
 	{
@@ -270,7 +263,7 @@ void CBaseToggle::LinearMoveDone( void )
 // DVS TODO: obselete, remove?
 bool CBaseToggle::IsLockedByMaster( void )
 {
-	if (m_sMaster.Get() != NULL_STRING && !UTIL_IsMasterTriggered(m_sMaster.Get(), m_hActivator))
+	if (m_sMaster != NULL_STRING && !UTIL_IsMasterTriggered(m_sMaster, m_hActivator))
 		return true;
 	else
 		return false;

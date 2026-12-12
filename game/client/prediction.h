@@ -118,8 +118,6 @@ private:
 	void			RemoveStalePredictedEntities( int last_command_packet );
 	void			RestoreOriginalEntityState( void );
 	void			RunSimulation( int current_command, float curtime, CUserCmd *cmd, C_BasePlayer *localPlayer );
-	void            RestorePredictedTouched( int current_command );
-	void            StorePredictedTouched( int current_command );
 	void			Untouch( void );
 	void			StorePredictionResults( int predicted_frame );
 	bool			ShouldDumpEntity( C_BaseEntity *ent );
@@ -144,22 +142,6 @@ private:
 #endif
 	float			m_flIdealPitch;
 
-    struct SavedTouch_t
-	{
-		int nEntityTouched;
-		int touchStamp;
-		int flags;
-	};
-
-	struct TouchedHistory
-	{
-		CUtlVector< SavedTouch_t > savedTouches;
-		CUtlVector< EHANDLE > touchedTriggerEntities;
-		int nEntityIndex;
-	};
-
-	CUtlVector< TouchedHistory > m_TouchedHistory[MULTIPLAYER_BACKUP];
-	C_EventQueue m_EventQueueHistory[MULTIPLAYER_BACKUP];
 
   public:
 	CGlobalVarsBase m_saveVars;

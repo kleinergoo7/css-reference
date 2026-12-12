@@ -9,7 +9,6 @@
 #include "cdll_client_int.h"
 #include "cliententitylist.h"
 #include "const.h"
-#include "css_enhanced/c_triggers.h"
 #include "igamemovement.h"
 #include "mathlib/mathlib.h"
 #include "prediction_private.h"
@@ -27,7 +26,6 @@
 #include "hud_pdump.h"
 #include "datacache/imdlcache.h"
 #include "util_shared.h"
-#include "css_enhanced/c_eventqueue.h"
 #include "utlvector.h"
 #include "entitydatainstantiator.h"
 #include "coordsize.h"
@@ -57,7 +55,6 @@ static ConVar	cl_predictionlist	( "cl_predictionlist", "0", FCVAR_CHEAT, "Show w
 static ConVar	cl_predictionentitydump( "cl_pdump", "-1", FCVAR_CHEAT, "Dump info about this entity to screen." );
 static ConVar	cl_predictionentitydumpbyclass( "cl_pclass", "", FCVAR_CHEAT, "Dump entity by prediction classname." );
 static ConVar	cl_pred_optimize( "cl_pred_optimize", "2", 0, "Optimize for not copying data if didn't receive a network update (1), and also for not repredicting if there were no errors (2)." );
-static ConVar	cl_predict_triggers("cl_predict_triggers", "1", FCVAR_USERINFO | FCVAR_NOT_CONNECTED );
 
 #endif
 
@@ -124,22 +121,12 @@ void CPrediction::Init( void )
 #if !defined( NO_ENTITY_PREDICTION )
 	m_bOldCLPredictValue = cl_predict->GetInt();
 
-	for ( int i = 0; i < MULTIPLAYER_BACKUP; i++ )
-	{
-		m_TouchedHistory[i].RemoveAll();
-		m_EventQueueHistory[i].Clear();
-	}
 #endif
 }
 
 void CPrediction::Shutdown( void )
 {
 #if !defined( NO_ENTITY_PREDICTION )
-	for ( int i = 0; i < MULTIPLAYER_BACKUP; i++ )
-	{
-		m_TouchedHistory[i].RemoveAll();
-		m_EventQueueHistory[i].Clear();
-	}
 #endif
 }
 
@@ -190,45 +177,6 @@ void CPrediction::CheckError( int nCmdSequencesAck )
 	VectorSubtract ( predicted_origin, origin, delta );
 
 	len = VectorLength( delta );
-
-	// Find teleport fields
-	typedescription_t *tdTeleport = FindFieldByName( "m_bTeleportedThisTick", player->GetPredDescMap() );
-
-	// Get predicted teleport values
-	bool predTeleported = false;
-	if ( tdTeleport )
-		predTeleported = *(bool *)( (byte *)slot + tdTeleport->fieldOffset[ PC_DATA_PACKED ] );
-
-	bool netTeleported = player->m_bTeleportedThisTick;
-	bool bTeleportError = ( netTeleported && !predTeleported );
-
-	// Apply teleport angle if error detected
-	if ( bTeleportError )
-	{
-		// TODO_ENHANCED: this uses old behavior with snap angles if disabled
-		if ( cl_predict_triggers.GetBool() )
-		{
-			engine->SetViewAngles( player->m_angTeleportAngle );
-		}
-
-		if ( cl_showerror.GetInt() >= 1 )
-		{
-			con_nprint_t np;
-			np.fixed_width_font = true;
-			np.color[0]			= 1.0f;
-			np.color[1]			= 0.95f;
-			np.color[2]			= 0.7f;
-			np.index			= 20 + ( ++pos % 20 );
-			np.time_to_live		= 2.0f;
-
-			engine->Con_NXPrintf( &np,
-								  "pred error %6.3f units (%6.3f %6.3f %6.3f) teleport",
-								  len,
-								  delta.x,
-								  delta.y,
-								  delta.z );
-		}
-	}
 
 	// if (len > MAX_PREDICTION_ERROR )
 	// {	
@@ -945,7 +893,6 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	gpGlobals->frametime	= m_bEnginePaused ? 0 : TICK_INTERVAL;
 	gpGlobals->curtime		= player->m_nTickBase * TICK_INTERVAL;
 
-	player->m_bTeleportedThisTick = false;
 
     StartCommand( player, ucmd );
 
@@ -1026,26 +973,7 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 
 	FinishMove( player, ucmd, g_pMoveData );
 
-	if ( cl_predict_triggers.GetBool() )
-	{
-		moveHelper->ProcessImpacts();
-	}
-
 	RunPostThink( player );
-
-	// for ( auto pEvent = g_EventQueue.GetFirstPriorityEvent(); pEvent != NULL; pEvent = pEvent->m_pNext )
-	// {
-	// 	ConMsg( "event: %s %s %s %s\n",
-	// 			pEvent->m_iTarget,
-	// 			pEvent->m_iTargetInput,
-	// 			pEvent->m_VariantValue.String(),
-	// 			pEvent->m_pEntTarget ? pEvent->m_pEntTarget->m_iClassname : "NULL" );
-	// }
-
-	if ( cl_predict_triggers.GetBool() )
-	{
-		ServiceEventQueue( player );
-	}
 
 	g_pGameMovement->FinishTrackPredictionErrors( player );
 
@@ -1355,8 +1283,7 @@ void CPrediction::RunSimulation( int current_command, float curtime, CUserCmd *c
 		// IF there's a prediction error, well, it's going to rollback anyway.
 		// if ( IsFirstTimePredicted() )
 		{
-			entity->OnLatchInterpolatedVariables( CIVLatchType::SIMULATION, false );
-			entity->OnLatchInterpolatedVariables( CIVLatchType::ANIMATION, false );
+			entity->OnLatchInterpolatedVariables( LATCH_SIMULATION_VAR | LATCH_ANIMATION_VAR | INTERPOLATE_OMIT_UPDATE_LAST_NETWORKED );
 		}
 	}
 
@@ -1380,131 +1307,6 @@ void InvalidateEFlagsRecursive( C_BaseEntity *pEnt, int nDirtyFlags, int nChildF
 }
 #endif
 
-void CPrediction::RestorePredictedTouched( int current_command )
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	VPROF( "CPrediction::RestorePredictedTouched" );
-
-	const auto slot					  = current_command % MULTIPLAYER_BACKUP;
-	const auto bSaveDisableTouchFuncs = CBaseEntity::sm_bDisableTouchFuncs;
-	const auto& touchedHistory		  = m_TouchedHistory[slot];
-	const auto& entities			  = g_pFastEntityLookUp->m_Entities;
-
-	// Don't call StartTouch/EndTouch here, let run command do it.
-	CBaseEntity::sm_bDisableTouchFuncs = true;
-
-	for ( const auto& savedTouchList : touchedHistory )
-	{
-		const auto pEntity		 = entities[ savedTouchList.nEntityIndex ];
-		const auto& savedTouches = savedTouchList.savedTouches;
-
-		// TODO_ENHANCED: there's a bug where an entity can be removed and give invalid entity pointer after round
-		// restart.
-
-		if ( !pEntity )
-		{
-			continue;
-		}
-
-		C_BaseEntity::PhysicsRemoveTouchedList( pEntity );
-
-		for ( const auto& savedTouched : savedTouches )
-		{
-			const auto pTouchedEntity = entities[ savedTouched.nEntityTouched ];
-
-			// Entity doesn't exist anymore, don't bother ...
-			if ( !pTouchedEntity )
-			{
-				continue;
-			}
-
-			pEntity->PhysicsMarkEntityAsTouched( pTouchedEntity );
-			pTouchedEntity->PhysicsMarkEntityAsTouched( pEntity );
-		}
-
-		if ( pEntity->IsTrigger() )
-		{
-			// TODO_ENHANCED: somehow, the trigger doesn't call CalcAbsolutePosition which causes issues with
-			// trigger_push and others
-			// Should be solved since the recalc inside if ( updateType == DATA_UPDATE_CREATED ) in PostDataUpdate
-			// InvalidateEFlagsRecursive( pEntity,
-			// 						   EFL_DIRTY_ABSTRANSFORM | EFL_DIRTY_ABSVELOCITY | EFL_DIRTY_ABSANGVELOCITY );
-
-			static_cast< C_BaseTrigger* >( pEntity )->m_hTouchingEntities = savedTouchList.touchedTriggerEntities;
-		}
-	}
-
-	CBaseEntity::sm_bDisableTouchFuncs = bSaveDisableTouchFuncs;
-
-	g_EventQueue.Clear();
-
-	for ( auto pEvent = m_EventQueueHistory[slot].GetFirstPriorityEvent(); pEvent != NULL; pEvent = pEvent->m_pNext )
-	{
-		g_EventQueue.AddEvent( *pEvent );
-	}
-#endif
-}
-
-void CPrediction::StorePredictedTouched( int current_command )
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	VPROF( "CPrediction::StorePredictedTouched" );
-
-	const auto slot		 = current_command % MULTIPLAYER_BACKUP;
-	auto& touchedHistory = m_TouchedHistory[slot];
-
-	touchedHistory.RemoveAll();
-
-	auto touchlinkAccessor = g_pEntityDataAccessors[TOUCHLINK];
-
-	const auto& vecEntities = g_pFastEntityLookUp->m_vecEntities;
-
-	for ( const auto pEntity : vecEntities )
-	{
-		const auto root = ( touchlink_t* )touchlinkAccessor->GetDataObject( pEntity );
-
-		auto& savedTouchList		= touchedHistory.Element( touchedHistory.AddToTail() );
-		savedTouchList.nEntityIndex = pEntity->entindex();
-
-		auto& savedTouches = savedTouchList.savedTouches;
-
-		if ( root )
-		{
-			for ( auto link = root->nextLink; link != root; link = link->nextLink )
-			{
-				SavedTouch_t touch;
-				touch.nEntityTouched = link->entityTouched->index;
-				touch.touchStamp	= link->touchStamp;
-				touch.flags			= link->flags;
-				savedTouches.AddToTail( std::move( touch ) );
-			}
-		}
-
-		if ( pEntity->IsTrigger() )
-		{
-			// TODO_ENHANCED: somehow, the trigger doesn't call CalcAbsolutePosition which causes issues with
-			// trigger_push and others
-			// Should be solved since the recalc inside if ( updateType == DATA_UPDATE_CREATED ) in PostDataUpdate
-			// InvalidateEFlagsRecursive( pEntity,
-			// 						   EFL_DIRTY_ABSTRANSFORM | EFL_DIRTY_ABSVELOCITY | EFL_DIRTY_ABSANGVELOCITY );
-
-			savedTouchList.touchedTriggerEntities = static_cast< C_BaseTrigger* >( pEntity )->m_hTouchingEntities;
-		}
-	}
-
-	auto& SavedEventQueue = m_EventQueueHistory[slot];
-
-	SavedEventQueue.Clear();
-
-	for ( auto pEvent = g_EventQueue.GetFirstPriorityEvent(); pEvent != NULL; pEvent = pEvent->m_pNext )
-	{
-		SavedEventQueue.AddEvent( *pEvent );
-	}
-#endif
-}
-
-//-----------------------------------------------------------------------------
-// Purpose: 
 //-----------------------------------------------------------------------------
 void CPrediction::Untouch( void )
 {
@@ -1730,23 +1532,12 @@ bool CPrediction::PerformPrediction( bool received_new_world_update, C_BasePlaye
 		// Set globals appropriately
 		float curtime		= ( localPlayer->m_nTickBase ) * TICK_INTERVAL;
 
-		if ( cl_predict_triggers.GetBool() )
-		{
-			RestorePredictedTouched( current_command - 1 );
-		}
-
 		RunSimulation( current_command, curtime, cmd, localPlayer );
 
 		gpGlobals->curtime		= curtime;
 		gpGlobals->frametime	= m_bEnginePaused ? 0 : TICK_INTERVAL;
 
 		Untouch();
-
-		if ( cl_predict_triggers.GetBool() )
-		{
-			ServiceEventQueue( NULL );
-			StorePredictedTouched( current_command );
-		}
 
 		// Store intermediate data into appropriate slot
 		StorePredictionResults( current_command ); // Note that I starts at 1
@@ -1815,12 +1606,6 @@ void CPrediction::Update( int startframe, bool validframe,
 #if !defined( NO_ENTITY_PREDICTION )
 	VPROF_BUDGET( "CPrediction::Update", VPROF_BUDGETGROUP_PREDICTION );
 
-	auto oldfrac = gpGlobals->interpolation_amount_frac;
-	gpGlobals->interpolation_amount_frac = gpGlobals->next_interpolation_amount_frac;
-	// We need to interpolate the non predicted entities so that it matches the screen
-	C_BaseEntity::InterpolateServerEntities();
-	gpGlobals->interpolation_amount_frac = oldfrac;
-
 	m_bEnginePaused = engine->IsPaused();
 
 	bool received_new_world_update = true;
@@ -1840,12 +1625,8 @@ void CPrediction::Update( int startframe, bool validframe,
 
 	_Update( received_new_world_update, validframe, incoming_acknowledged, outgoing_command );
 
-    // TODO_ENHANCED: This, exactly, have made me debugging for 2h...
-    // the value isn't saved.
-    bool is_taking_screenshot = gpGlobals->client_taking_screenshot;
 	// Restore current timer values, etc.
     *gpGlobals = m_saveVars;
-    gpGlobals->client_taking_screenshot = is_taking_screenshot;
 #endif
 }
 

@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "entitylist.h"
 #include "mapentities_shared.h"
 #include "soundent.h"

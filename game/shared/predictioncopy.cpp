@@ -17,6 +17,7 @@
 #include <memory.h>
 #include <stdarg.h>
 #include "tier0/dbg.h"
+#include "tier0/vprof.h"
 #include "tier1/strtools.h"
 #include "predictioncopy.h"
 #include "engine/ivmodelinfo.h"
