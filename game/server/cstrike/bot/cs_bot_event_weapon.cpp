@@ -96,10 +96,6 @@ void CCSBot::OnWeaponFire( IGameEvent *event )
 			range = 99999.0f;
 			break;
 
-		// very loud
-		case WEAPON_M82A1:
-			range = 10000000.0f;
-			break;
 
 		// normal
 		default:

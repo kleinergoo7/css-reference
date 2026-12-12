@@ -777,8 +777,6 @@ const char *ImageFnameFromWeaponID( CSWeaponID weaponID, bool isPrimary )
 		return "gfx/vgui/galil";
 	case WEAPON_FAMAS:
 		return "gfx/vgui/famas";
-	case WEAPON_M82A1:
-		return "gfx/vgui/m82a1";
 	case WEAPON_AWP:
 		return "gfx/vgui/awp";
 	case WEAPON_MP5NAVY:

@@ -45,7 +45,7 @@
 #endif
 
 
-ConVar weapon_accuracy_model( "weapon_accuracy_model", "0", FCVAR_REPLICATED | FCVAR_NOTIFY, "0) Original accuracy model\n1) Old accuracy model before Orange Box\n2) New accuracy model." );
+ConVar weapon_accuracy_model( "weapon_accuracy_model", "2", FCVAR_REPLICATED | FCVAR_NOTIFY, "0) Original accuracy model\n1) Old accuracy model before Orange Box\n2) New accuracy model." );
 ConVar weapon_accuracy_noinaccuracy( "weapon_accuracy_noinaccuracy", "0", FCVAR_REPLICATED | FCVAR_NOTIFY );
 ConVar weapon_accuracy_nospread( "weapon_accuracy_nospread", "0", FCVAR_REPLICATED | FCVAR_NOTIFY );
 
@@ -66,7 +66,6 @@ static const WeaponAliasTranslationInfoStruct s_WeaponAliasTranslationInfo[] =
 	{ "cv47", "ak47" },
 	{ "defender", "galil" },
 	{ "krieg552", "sg552" },
-	{ "m82a1", "m82a1" },
 	{ "magnum", "awp" },
 	{ "d3au1", "g3sg1" },
 	{ "clarion", "famas" },
@@ -115,7 +114,6 @@ WeaponAliasInfo s_weaponAliasInfo[] =
 	{ WEAPON_GALIL,				"galil" },
 	{ WEAPON_FAMAS,				"famas" },
 	{ WEAPON_USP,				"usp" },
-	{ WEAPON_M82A1,				"m82a1" },
 	{ WEAPON_AWP,				"awp" },
 	{ WEAPON_MP5NAVY,			"mp5navy" },
 	{ WEAPON_M249,				"m249" },

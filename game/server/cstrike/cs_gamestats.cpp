@@ -1043,8 +1043,7 @@ void CCSGameStats::Event_PlayerKilledOther( CBasePlayer *pAttacker, CBaseEntity 
 		bool bUsingSniper = (	weaponId == WEAPON_AWP ||
 								weaponId == WEAPON_SCOUT ||
 								weaponId == WEAPON_SG550 ||
-								weaponId == WEAPON_G3SG1 ||
-								weaponId == WEAPON_M82A1 );
+								weaponId == WEAPON_G3SG1 );
 			
 		// If we're zoomed in
 		if ( bUsingSniper && pPlayerAttacker->GetFOV() != pPlayerAttacker->GetDefaultFOV() )

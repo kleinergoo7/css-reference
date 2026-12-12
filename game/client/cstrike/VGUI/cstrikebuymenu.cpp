@@ -417,7 +417,6 @@ const char* g_pWeaponNames[] = {
 	"#Cstrike_TitlesTXT_Galil",
 	"#Cstrike_TitlesTXT_Famas",
 	"#Cstrike_TitlesTXT_USP45",
-	"#Cstrike_TitlesTXT_M82A1",
 	"#Cstrike_TitlesTXT_Magnum",
 	"#Cstrike_TitlesTXT_mp5navy",
 	"#Cstrike_TitlesTXT_ESM249",
