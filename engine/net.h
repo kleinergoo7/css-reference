@@ -19,16 +19,16 @@
 #include "proto_version.h"
 
 // Flow control bytes per second limits
-#define MAX_RATE		(67108864)
+#define MAX_RATE		(1024*1024)
 #define MIN_RATE		1000
-#define DEFAULT_RATE	67108863
+#define DEFAULT_RATE	80000
 
 #define SIGNON_TIME_OUT				300.0f  // signon disconnect timeout
 
 #define FRAGMENT_BITS		8
 #define FRAGMENT_SIZE		(1<<FRAGMENT_BITS)
-#define MAX_FILE_SIZE_BITS	30
-#define MAX_FILE_SIZE		((1<<MAX_FILE_SIZE_BITS)-1)	// maximum transferable size is	1GB
+#define MAX_FILE_SIZE_BITS	26
+#define MAX_FILE_SIZE		((1<<MAX_FILE_SIZE_BITS)-1)	// maximum transferable size is	64MB
 
 // 0 == regular, 1 == file stream
 #define MAX_STREAMS			2    
@@ -39,7 +39,7 @@
 #define TCP_CONNECT_TIMEOUT		4.0f
 #define	PORT_ANY				-1
 #define PORT_TRY_MAX			32
-#define TCP_MAX_ACCEPTS			256
+#define TCP_MAX_ACCEPTS			8
 
 #define LOOPBACK_SOCKETS	2
 
@@ -61,7 +61,7 @@ enum class STREAM_CMD_STATE
 #define	NET_MAX_PAYLOAD_V23			96000	// largest message we can send in bytes
 #define NET_MAX_PAYLOAD_BITS_V23	17		// 2^NET_MAX_PAYLOAD_BITS > NET_MAX_PAYLOAD
 // This is just the client_t->netchan.datagram buffer size (shouldn't ever need to be huge)
-#define NET_MAX_DATAGRAM_PAYLOAD	(1<<14)	// = maximum unreliable payload size
+#define NET_MAX_DATAGRAM_PAYLOAD	4000	// = maximum unreliable payload size
 
 // UDP has 28 byte headers
 #define UDP_HEADER_SIZE				(20+8)	// IP = 20, UDP = 8
@@ -77,7 +77,7 @@ enum class STREAM_CMD_STATE
 
 #define NETMSG_TYPE_BITS	6	// must be 2^NETMSG_TYPE_BITS > SVC_LASTMSG
 
-#define NETMSG_LENGTH_BITS	20	// 256 bytes 
+#define NETMSG_LENGTH_BITS	11	// 256 bytes 
 
 // This is the payload plus any header info (excluding UDP header)
 
