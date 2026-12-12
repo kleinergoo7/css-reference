@@ -1,66 +1,130 @@
-# Counter-Strike: Source Enhanced
+# css-reference
 
-Discord server: [Permanent Link](https://discord.gg/WGeNnBksK5)
+A Counter-Strike: Source engine harness (Linux x86-64, C++) under correction
+toward **verified behavioral parity with retail CS:S**.
 
-It has been started from a fork of from [nillerusr](https://github.com/nillerusr/source-engine), a huge thanks to him for having port most of the valve project generator stuff to waf.
+Retail CS:S (the owned 64-bit Linux build) is the sole behavioral authority.
+Every upstream enhancement in the fork this project started from was treated
+as a divergence until proven retail-equal with binary or runtime evidence —
+and most of them turned out not to be retail behavior, so they were removed
+or reverted (see below). The goal is a trustworthy reference oracle:
+observable behavior (execution order, float quantization, timing, RNG
+consumption, state transitions, rendering) matching retail, established by
+differential testing rather than by assumption.
 
-## How to build:
-First install dependencies: https://github.com/nillerusr/source-engine/wiki/Source-Engine-(EN) \
-You also need:
-- dxvk native library
-- zstd library
+Status (2026-12-12): verified baseline. Both client (ToGL) and dedicated
+targets build with hash-verified installs; dedicated/listen/loopback smoke
+tests pass; the main menu is pixel-verified against retail @1280×720; the DT
+wire-format leaf paths are unit-tested against production code. Verification
+is bounded (harness↔harness signon, menu scene) — full retail equivalence is
+the ongoing program, tracked per-subsystem in the maintainer's parity matrix.
+**Current focus is the client** (prediction/interpolation, DT receive path,
+rendering/viewmodel/HUD/menus); server-side work is deferred. 64-bit only —
+32-bit binaries are disregarded.
 
-To compile for CS:S Enhanced a command line can look like so:
-```./waf configure clangdb install -p -o build -T fastnative --prefix ./gamedata/css_enhanced/game```
+## What changed vs upstream css_enhanced
 
-- `clangdb` generates compilation database for LSP
-- `install` installs into the prefix `../css_enhanced` the binaries
-- `-T fastnative`, compiler build the source code for a performance oriented release for your specific machine.
-- `-d` for dedicated (server) build.
-- `-P <0-4>` is to enable profiling with different levels, 1 is usually enough if you want to know what takes more framerate.
+Upstream: [XutaxKamay/css_enhanced](https://github.com/XutaxKamay/css_enhanced),
+itself a fork of [nillerusr/source-engine](https://github.com/nillerusr/source-engine)
+—the waf build-system port this tree relies on. Thank you to both.
 
-## How to play:
+Reverted/removed to reach retail parity (each with retail binary evidence):
 
-- Compile the game as above.
-- Run the game with css_enhanced(.exe).
-- I have my own server at cssserv.xutaxkamay.com, when it isn't down.
+- **Precise float encoding / ZSTD**: restored retail quantized DT encoding
+  (special-flag + NORMAL paths, baseline `HIGH_DEFAULT`); compression is
+  Snappy-only, as in retail. `SUPPORTS_INT64` off (retail prop table has no
+  Int64 slot; EHandle props are 21-bit ints).
+- **TCP snapshot streaming** (`sv_send_snapshot_on_tcp` et al.): removed,
+  baseline UDP snapshot/datagram sends restored.
+- **Tick-sync usercmd fields + command queue** (`snapshot_tickcount`,
+  `interpolated_amount_frac`, `USERCMD_FORCE…`): removed; baseline usercmd
+  schema and `ProcessUsercmds` restored.
+- **Time-based interpolation** (`cl_interpolation_amount`): replaced with
+  retail ratio-based interpolation (`cl_interp`/`cl_interp_ratio`, VarMapping
+  latch system).
+- **Lag compensation overhaul**: replaced with the baseline system
+  (`sv_unlag` as in retail).
+- **Trigger/output prediction**: excised entirely (behavior-free stub recv
+  classes remain only so DT matching works, as retail has no such tables
+  beyond the baselines).
+- **Dynamic game events**: reverted to schema (`.res`) serialization with
+  baseline payloads (e.g. `bullet_impact{userid,x,y,z}`).
+- **Barrett M82A1**: removed (no such weapon in retail).
+- **Raised network limits / unlimited fps**: retail values restored
+  (tick 0.015 s = 66.7 Hz, `fps_max` default 400 capped at 1000,
+  `MAX_RATE` 1 MiB, frames-backup 64, 255-byte user messages, 11-bit wire
+  length, `mat_picmip` bounds −10…4).
+- **Mouse sampling reorder** (`CL_ExtraMovementUpdate`): reverted to baseline
+  `ExtraMouseSample` semantics and host frame loop.
+- **Demo format**: removed the enhanced `dem_usercmd_edictindex` token
+  (restored baseline token numbering).
+- Restored the baseline AnimTime/SimulationTime network mechanism
+  (send/recv props + tick-relative proxies) that the fork had dropped.
 
-## What was enhanced:
+Retained from upstream: the Linux/ToGL build, waf build system, and general
+engine modernization needed to run on current toolchains.
 
-A lot! Here is a comprehensive list of the core changes and enhancements based on our codebase rework:
+## Building
 
-### Networking & Synchronization
-- **Precise Float Encoding:** Network compression (quantization) on floats was mostly removed, so the client receives full 32-bit exact values from the server, avoiding coordinate and rotation precision loss.
-- **ZSTD Compression:** Implemented ZSTD compression with pre-trained dictionary data for entity updates, compressing/decompressing very fast for an excellent ratio (around 1/10).
-- **TCP Snapshots:** Added option (`sv_send_snapshot_on_tcp`) to send reliable entity snapshots via TCP instead of UDP. Previously, if UDP packets containing entity updates were lost, the client would lack the data needed to interpolate entity positions. Because the client missed this history while the server maintained the true state, lag compensation would completely break down during packet loss. Sending snapshots asynchronously via TCP ensures the client always receives the entity updates, guaranteeing perfectly reliable lag compensation.
-- **Tick Synchronization (TODO):** The server now sends back the client's perceived tick in `NET_Tick` to precisely manage clock drift. Snapshot tick IDs and command queue info are also tracked. *(Note: This feature is still a work-in-progress)*
-- **Increased Network Limits:** Network rate limit raised drastically (up to 64 MB/s), frame history increased for better lag compensation window, and max user message size increased to support larger game events.
+Linux x86-64, GCC/Clang with SDL2/OpenAL/freetype/fontconfig/curl/zlib
+development libraries (see the nillerusr wiki for the full list). ToGL
+client (no DXVK required):
 
-### Prediction, Hit Registration & Input
-- **Trigger & Output Event Prediction:** Client-side trigger and solid movement prediction (trigger_push, trigger_multiple, trigger_teleport ...). This eliminates the classic "mismatching between server and client" console warnings and interaction delay. *(Note: Output event prediction still misses `logic_*` entities and some others like doors, buttons).*
-- **Local Player Interpolation:** Completely rewritten to be time-based (`cl_interpolation_amount`) rather than ratio-based. Additionally, interpolated network variables for the local player are now explicitly calculated during prediction and user command processing using `interpolation_amount_frac`, ensuring perfectly accurate interpolation across all framerates without relying on sub-ticks.
-- **Lag Compensation Overhaul:** The entire server-side lag compensation system was rewritten from scratch. Instead of the old system that just stored basic position data, it now uses a proper interpolation framework that smoothly tracks everything: player positions, angles, animations, and movement states. This means the server can accurately reconstruct exactly what the client saw at any point in time, resulting in much more reliable hit registration. The system is also designed to eventually support lag compensation for non-player entities like moving platforms and triggers.
-- **View Angle Synchronization:** The mouse view angle update (`CL_ExtraMovementUpdate`) was moved to occur *before* frame processing instead of after. Previously, the rendering view was always one frame ahead of the view angles sent to the server in `CreateMove`, causing a constant mismatch. This change ensures the server's view perfectly synchronizes with what you see on screen.
-- **Animation Transition Fix:** The rendered model now matches enemy hitboxes during prediction. When you shoot, the client predicts bullet collision against enemy hitboxes (via `FireBullet`). Previously, the visual model could differ from these predicted hitboxes due to client-side animation blending. By disabling client-side animation (`m_bClientSideAnimation`), sequence transitions are no longer maintained locally - the model strictly follows server values. It's less smooth (no blending), but what you see now matches what the prediction system uses for hit detection, and both match the server.
-- **No Autobhop Lag:** Bunnyhopping movement operates perfectly smoothly.
+```bash
+./waf configure --disable-warns -T release -o buildtogl --dxvk=false --use-togl=1 \
+  --prefix "$PWD/out-togl/game"
+./waf install -j"$(nproc)"
+```
 
-### Performance & Engine Limits
-- **Unlimited FPS:** `fps_max 0` is now possible without triggering speedhacking false positives, allowing framerates well over 1k FPS.
-- **Input System Performance:** Removed the legacy Windows raw input system processing when in fullscreen mode, reclaiming around ~300 FPS.
-- **DXVK Integration:** Added native SDL windowing flags to support DXVK rendering paths.
+Dedicated server (configure in its own build dir — waf keeps one active
+build dir per tree, so always configure the intended target immediately
+before installing it, and rebuild client+dedicated together after shared
+header changes):
 
-### Modding, Game Events & Features
-- **Dynamic Game Events:** The network serialization for game events (`IGameEvent`) was completely rewritten. Instead of relying on strict schema definitions (`.res` files) where the client and server must agree on the event structure beforehand, events are now serialized dynamically over the network (sending key names and types on the fly). This allows attaching arbitrary data to events without engine restrictions, powering new events like `bullet_impact`, `bullet_hit_player`, and `player_lag_hitboxes`.
-- **New Weapon:** Added the Barrett M82A1 sniper rifle.
-- **Separate RCON Port:** RCON traffic has been moved to a separate dedicated port (27024) instead of sharing the main game traffic port.
-- **Build & CI/CD:** Added automated GitHub Actions prerelease workflows for Windows and Linux AMD64, along with comprehensive `.clang-format` rules for modern C++ styling.
+```bash
+./waf configure --disable-warns -T release -o build --dedicated \
+  --prefix ./gamedata/css_enhanced/game
+./waf install -j"$(nproc)"
+```
 
-## Future Plans (TODO)
-- **New Weapons:** Expanding the arsenal (e.g., Gluon Gun).
-- **Shareable Custom Skins:** A system allowing players to use their own skins and have them visible to other players on the server.
-- **Advanced Replay & SourceTV:** Upgraded demo recording and SourceTV that perfectly recreates the player's perspective by re-using lag compensation data.
-- **Enhanced Hit Indicators:** Continued improvements to hit feedback (e.g., `cl_enable_hitmarks`).
-- **Hitbox Upgrades:** Moving towards sphere/cylinder-based hitboxes for better precision.
-- **Engine Bug Fixes:** Patching long-standing engine quirks like edge bugs and surf ramp bugs.
-- **Social Features:** Implementing Avatars and a Clan system.
-- **In-Game Timer:** A built-in timer for speedrunning/movement modes.
+Verify installed binaries match build outputs by sha256 before trusting a
+build; timestamps alone are not proof (ccache can legitimately no-op).
+
+## Running
+
+Client (listen server):
+```bash
+LD_LIBRARY_PATH=$PWD/bin ./css_enhanced -game cstrike -insecure \
+  -language english -multirun -windowed -w 1280 -h 720 \
+  +hostport 27025 +tv_port 27033 +map de_dust2
+```
+
+Dedicated + client on one host: dedicated needs a PTY (console) and
+`-insecure` with a stub Steam; connect the client via launch option using
+the LAN IP, not 127.0.0.1 (Source routes loopback-IP replies to the
+in-process queue):
+`+connect <LAN-IP>:27016`. Ports: dedicated 27016, client hostport 27025,
+HLTV 27033.
+
+## Verification approach
+
+- Retail binaries analyzed statically (radare2 disassembly/pseudo-C —
+  reconstructions, never original source), cross-checked against the
+  SDK2013-derived baseline where retail evidence is silent.
+- Runtime differentials: event-driven smoke (dedicated/listen/loopback
+  signon), pixel-diff visual loop vs retail, and production-code unit tests
+  (DT encode/decode leaf contracts, ConVar default gate vs retail ctor scan).
+- Claims are labeled by evidence (`[binary]`, `[runtime]`, `[shim]`,
+  `[native]`) and classified verified (bounded) / divergent / unknown /
+  blocked. No synthetic behavior, tuned constants, or placeholder
+  functionality is presented as retail mechanism.
+
+## Attribution & license
+
+Based on [XutaxKamay/css_enhanced](https://github.com/XutaxKamay/css_enhanced),
+forked from [nillerusr/source-engine](https://github.com/nillerusr/source-engine).
+All upstream attribution, copyright, and license notices are preserved in
+this tree. The engine code is subject to the Valve Source 1 SDK License —
+see `LICENSE`. Counter-Strike: Source and Source are trademarks of Valve
+Corporation; this is an independent interoperability/reference project and
+is not affiliated with or endorsed by Valve.
