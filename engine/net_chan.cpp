@@ -39,14 +39,14 @@ ConVar net_blocksize( "net_maxfragments", NETSTRING( MAX_ROUTABLE_PAYLOAD ), 0, 
 static ConVar net_showmsg( "net_showmsg", "0", 0, "Show incoming and outcoming message: <0|1|name>" );
 static ConVar net_showfragments( "net_showfragments", "0", 0, "Show netchannel fragments" );
 static ConVar net_showpeaks( "net_showpeaks", "0", 0, "Show messages for large packets only: <size>" );
-static ConVar net_blockmsg( "net_blockmsg", "none", FCVAR_CHEAT, "Discards incoming message: <0|1|name>" );
+static ConVar net_blockmsg( "net_blockmsg", "0", FCVAR_CHEAT, "Discards incoming message: <0|1|name>" );
 static ConVar net_showdrop( "net_showdrop", "0", 0, "Show dropped packets in console" );
 static ConVar net_drawslider( "net_drawslider", "0", 0, "Draw completion slider during signon" );
 static ConVar net_chokeloopback( "net_chokeloop", "0", 0, "Apply bandwidth choke to loopback packets" );
 static ConVar net_maxfilesize( "net_maxfilesize", "16", 0, "Maximum allowed file size for uploading in MB", true, 0, true, 64 );
 static ConVar net_compresspackets( "net_compresspackets", "1", 0, "Use compression on game packets." );
-static ConVar net_compresspackets_minsize( "net_compresspackets_minsize", "0", 0, "Don't bother compressing packets below this size." );
-static ConVar net_maxcleartime( "net_maxcleartime", "0.0", 0, "Max # of seconds we can wait for next packets to be sent based on rate setting (0 == no limit)." );
+static ConVar net_compresspackets_minsize( "net_compresspackets_minsize", "1024", 0, "Don't bother compressing packets below this size." );
+static ConVar net_maxcleartime( "net_maxcleartime", "4.0", 0, "Max # of seconds we can wait for next packets to be sent based on rate setting (0 == no limit)." );
 static ConVar net_maxpacketdrop( "net_maxpacketdrop", "5000", 0, "Ignore any packets with the sequence number more than this ahead (0 == no limit)" );
 
 extern ConVar net_maxroutable;
@@ -274,10 +274,10 @@ void CNetChan::CompressFragments()
 			compressTimer.Start();
 
 			// fragments data is in memory
-			unsigned int compressedSize = COM_GetIdealDestinationCompressionBufferSize_ZSTD( data->bytes );
+			unsigned int compressedSize = COM_GetIdealDestinationCompressionBufferSize_Snappy( data->bytes );
 			char * compressedData = new char[ compressedSize ];
 
-			if ( COM_BufferToBufferCompress_ZSTD( compressedData, &compressedSize, data->buffer, data->bytes ) &&
+			if ( COM_BufferToBufferCompress_Snappy( compressedData, &compressedSize, data->buffer, data->bytes ) &&
 				( compressedSize < data->bytes ) )
 			{
 				compressTimer.End(); 
@@ -325,7 +325,7 @@ void CNetChan::CompressFragments()
 			{
 				// create compressed version of source file
 				unsigned int uncompressedSize = data->bytes;
-				unsigned int compressedSize = COM_GetIdealDestinationCompressionBufferSize_ZSTD( uncompressedSize );
+				unsigned int compressedSize = COM_GetIdealDestinationCompressionBufferSize_Snappy( uncompressedSize );
 				char *uncompressed = new char[uncompressedSize];
 				char *compressed = new char[compressedSize];
 					
@@ -333,7 +333,7 @@ void CNetChan::CompressFragments()
 				g_pFileSystem->Read( uncompressed, data->bytes, data->file );
 
 				// compress into buffer
-				if ( COM_BufferToBufferCompress_ZSTD( compressed, &compressedSize, uncompressed, uncompressedSize ) )
+				if ( COM_BufferToBufferCompress_Snappy( compressed, &compressedSize, uncompressed, uncompressedSize ) )
 				{
 					// write out to disk compressed version
 					hZipFile = g_pFileSystem->Open( compressedfilename, "wb", NULL );
@@ -2713,18 +2713,21 @@ bool CNetChan::SendReliableIMMM( bf_write& msg, bool bWantsCompression )
 	IMMMHeader.WriteLong( m_nInSequenceNr );
 	IMMMHeader.WriteSignedVarInt32( msg.GetNumBitsWritten() );
 	IMMMHeader.WriteSignedVarInt32( msg.GetNumBytesWritten() );
-	IMMMHeader.WriteOneBit( bWantsCompression );
 
-	if ( bWantsCompression )
+	// fall back to an uncompressed IMMM payload instead
+	// of failing the send, which stalled reliable-stream progress.
+	bool bCompressed = false;
+	uint32 nCompressedSize = sizeof( cBuffer );
+	if ( bWantsCompression &&
+		 COM_BufferToBufferCompress_Snappy( cBuffer, &nCompressedSize, msg.GetData(), msg.GetNumBytesWritten() ) )
 	{
-		uint32 nCompressedSize = sizeof( cBuffer );
+		bCompressed = true;
+	}
 
-		if ( !COM_BufferToBufferCompress_ZSTD( cBuffer, &nCompressedSize, msg.GetData(), msg.GetNumBytesWritten() ) )
-		{
-			ConMsg( "CNetChan::SendReliableIMMM: failed to compress stream IMMM data\n" );
-			return false;
-		}
+	IMMMHeader.WriteOneBit( bCompressed );
 
+	if ( bCompressed )
+	{
 		IMMMHeader.WriteVarInt32( nCompressedSize );
 		pCurrentBuffer = cBuffer;
 		nBufferSize	   = nCompressedSize;

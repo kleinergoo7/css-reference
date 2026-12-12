@@ -32,7 +32,7 @@ static ConVar net_udp_rcvbuf( "net_udp_rcvbuf", NETSTRING( UDP_SO_RCVBUF_SIZE ),
 
 static ConVar net_showsplits( "net_showsplits", "0", 0, "Show info about packet splits" );
 
-static ConVar net_splitrate( "net_splitrate", "2", 0, "Number of fragments for a splitpacket that can be sent per frame" );
+static ConVar net_splitrate( "net_splitrate", "1", 0, "Number of fragments for a splitpacket that can be sent per frame" );
 
 static ConVar ipname        ( "ip", "localhost", FCVAR_ALLOWED_IN_COMPETITIVE, "Overrides IP for multihomed hosts" );
 static ConVar hostport      ( "hostport", NETSTRING( PORT_SERVER ) , FCVAR_ALLOWED_IN_COMPETITIVE, "Host game server port" );
@@ -2365,7 +2365,7 @@ int NET_SendPacket ( INetChannel *chan, int sock,  const netadr_t &to, const uns
 	if ( pVoicePayload )
 	{
 		VPROF_BUDGET( "NET_SendPacket_CompressVoice", VPROF_BUDGETGROUP_OTHER_NETWORKING );
-		unsigned int nCompressedLength = COM_GetIdealDestinationCompressionBufferSize_ZSTD( pVoicePayload->GetNumBytesWritten() );
+		unsigned int nCompressedLength = COM_GetIdealDestinationCompressionBufferSize_Snappy( pVoicePayload->GetNumBytesWritten() );
 		memCompressedVoice.EnsureCapacity( nCompressedLength + sizeof( unsigned short ) );
 
 		byte *pVoice = (byte *)memCompressedVoice.Base();
@@ -2377,8 +2377,8 @@ int NET_SendPacket ( INetChannel *chan, int sock,  const netadr_t &to, const uns
 		byte *pOutput = NULL;
 		if ( net_compressvoice.GetBool() )
 		{
-			if ( COM_BufferToBufferCompress_ZSTD( pVoice, &nCompressedLength, pVoicePayload->GetData(), pVoicePayload->GetNumBytesWritten()
-				&& ( (int)nCompressedLength < pVoicePayload->GetNumBytesWritten() ) ) )
+			if ( COM_BufferToBufferCompress_Snappy( pVoice, &nCompressedLength, pVoicePayload->GetData(), pVoicePayload->GetNumBytesWritten() )
+				&& ( (int)nCompressedLength < pVoicePayload->GetNumBytesWritten() ) )
 			{
 				pOutput = pVoice;
 			}
@@ -2386,6 +2386,7 @@ int NET_SendPacket ( INetChannel *chan, int sock,  const netadr_t &to, const uns
 		if ( !pOutput )
 		{
 			Q_memcpy( pVoice, pVoicePayload->GetData(), pVoicePayload->GetNumBytesWritten() );
+			nCompressedLength = pVoicePayload->GetNumBytesWritten();
 		}
 
 		nVoiceBytes = nCompressedLength + sizeof( unsigned short );
@@ -2394,13 +2395,13 @@ int NET_SendPacket ( INetChannel *chan, int sock,  const netadr_t &to, const uns
 	if ( bUseCompression )
     {
 		VPROF_BUDGET( "NET_SendPacket_Compress", VPROF_BUDGETGROUP_OTHER_NETWORKING );
-		unsigned int nCompressedLength = COM_GetIdealDestinationCompressionBufferSize_ZSTD( length );
+		unsigned int nCompressedLength = COM_GetIdealDestinationCompressionBufferSize_Snappy( length );
 	
 		memCompressed.EnsureCapacity( nCompressedLength + nVoiceBytes + sizeof( unsigned int ) );
 
 		*(int *)memCompressed.Base() = LittleLong( NET_HEADER_FLAG_COMPRESSEDPACKET );
 
-		if ( COM_BufferToBufferCompress_ZSTD( memCompressed.Base() + sizeof( unsigned int ), &nCompressedLength, data, length )
+		if ( COM_BufferToBufferCompress_Snappy( memCompressed.Base() + sizeof( unsigned int ), &nCompressedLength, data, length )
 			&& (int)nCompressedLength < length )
         {
 			data	= memCompressed.Base();

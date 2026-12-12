@@ -218,8 +218,8 @@ static ConVar sv_voicecodec( "sv_voicecodec", "vaudio_opus", 0,
                              "steam - Use Steam voice API" );
 
 
-ConVar  sv_mincmdrate( "sv_mincmdrate", "20", FCVAR_REPLICATED, "This sets the minimum value for cl_cmdrate. 0 == unlimited." );
-ConVar  sv_maxcmdrate( "sv_maxcmdrate", "100", FCVAR_REPLICATED, "(If sv_mincmdrate is > 0), this sets the maximum value for cl_cmdrate." );
+ConVar  sv_mincmdrate( "sv_mincmdrate", "10", FCVAR_REPLICATED, "This sets the minimum value for cl_cmdrate. 0 == unlimited." );
+ConVar  sv_maxcmdrate( "sv_maxcmdrate", "66", FCVAR_REPLICATED, "(If sv_mincmdrate is > 0), this sets the maximum value for cl_cmdrate." );
 ConVar  sv_client_cmdrate_difference( "sv_client_cmdrate_difference", "20", FCVAR_REPLICATED, 
 	"cl_cmdrate is moved to within sv_client_cmdrate_difference units of cl_updaterate before it "
 	"is clamped between sv_mincmdrate and sv_maxcmdrate." );
@@ -239,8 +239,6 @@ ConVar  sv_restrict_aspect_ratio_fov( "sv_restrict_aspect_ratio_fov", "1", FCVAR
 									 "        greater than 1.85:1\n"
 									 "    2 = limit the effective FOV on both windowed mode and full-screen users\n",
 									 true, 0, true, 2);
-ConVar sv_send_snapshot_every_ticks( "sv_send_snapshot_every_ticks", "0" );
-
 void OnTVEnablehanged( IConVar *pConVar, const char *pOldString, float flOldValue )
 {
 	ConVarRef var( pConVar );
@@ -1816,7 +1814,7 @@ void CGameServer::CopyTempEntities( CFrameSnapshot* pSnapshot )
 //   are running many instances anyway. It's off in Dota and CSGO dedicated servers.
 //
 // Bruce also had a patch to disable this in //ValveGames/staging/game/tf/cfg/unencrypted/print_instance_config.py
-static ConVar sv_parallel_sendsnapshot( "sv_parallel_sendsnapshot", "1" );
+static ConVar sv_parallel_sendsnapshot( "sv_parallel_sendsnapshot", "0" );
 
 static void SV_ParallelSendSnapshot( CGameClient *& pClient )
 {
@@ -2930,8 +2928,6 @@ void SV_Frame( bool finalTick )
 		return;
 	}
 
-	g_ServerGlobalVariables.snapshot_tickcount			 = sv.m_nSnapshotTickCount;
-	g_ServerGlobalVariables.predicted_snapshot_tickcount = sv.m_nSnapshotTickCount;
 	g_ServerGlobalVariables.frametime					 = host_state.interval_per_tick;
 
 	bool bIsSimulating = SV_IsSimulating();
@@ -2968,10 +2964,7 @@ void SV_Frame( bool finalTick )
 	sv.m_bSimulatingTicks = simulated;
 
 	// Send the results of movement and physics to the clients
-	// TODO_ENHANCED: this now should be safe now to ignore final tick, although we might reduce server performance
-	// IF server framerate went too low though it will cause the client to rollback/lag entities for a few frames, but
-	// this is okay.
-	if ( finalTick || sv_send_snapshot_every_ticks.GetBool() )
+	if ( finalTick )
 	{
 		if ( !IsEngineThreaded() || sv.IsMultiplayer() )
 			SV_SendClientUpdates( bIsSimulating, bSendDuringPause, finalTick );
