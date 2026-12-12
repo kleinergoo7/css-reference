@@ -12,6 +12,7 @@
 // $NoKeywords: $
 //=============================================================================
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "gamemovement.h"
 #include "dod_gamerules.h"
 #include "dod_shareddefs.h"

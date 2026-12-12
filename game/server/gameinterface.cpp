@@ -2806,7 +2806,28 @@ void CServerGameClients::ClientSettingsChanged( edict_t *pEdict )
 	if ( pMinUpdateRate && pMaxUpdateRate )
 		player->m_nUpdateRate = clamp( player->m_nUpdateRate, (int) pMinUpdateRate->GetFloat(), (int) pMaxUpdateRate->GetFloat() );
 
-	player->m_iCurrentInterpolationType = Q_atoi( QUICKGETCVARVALUE( "cl_interp_type" ) );
+bool useInterpolation = Q_atoi( QUICKGETCVARVALUE("cl_interpolate") ) != 0;
+	if ( useInterpolation )
+	{
+		float flLerpRatio = Q_atof( QUICKGETCVARVALUE("cl_interp_ratio") );
+		if ( flLerpRatio == 0 )
+			flLerpRatio = 1.0f;
+		float flLerpAmount = Q_atof( QUICKGETCVARVALUE("cl_interp") );
+
+		static const ConVar *pMin = g_pCVar->FindVar( "sv_client_min_interp_ratio" );
+		static const ConVar *pMax = g_pCVar->FindVar( "sv_client_max_interp_ratio" );
+		if ( pMin && pMax && pMin->GetFloat() != -1 )
+		{
+			flLerpRatio = clamp( flLerpRatio, pMin->GetFloat(), pMax->GetFloat() );
+		}
+		else
+		{
+			if ( flLerpRatio == 0 )
+				flLerpRatio = 1.0f;
+		}
+		// #define FIXME_INTERP_RATIO
+		player->m_fLerpTime = MAX( flLerpAmount, flLerpRatio / player->m_nUpdateRate );
+	}
 
 #if !defined( NO_ENTITY_PREDICTION )
 	bool usePrediction = Q_atoi( QUICKGETCVARVALUE("cl_predict")) != 0;
@@ -2815,14 +2836,12 @@ void CServerGameClients::ClientSettingsChanged( edict_t *pEdict )
 	{
 		player->m_bPredictWeapons  = Q_atoi( QUICKGETCVARVALUE("cl_predictweapons")) != 0;
 		player->m_bLagCompensation = Q_atoi( QUICKGETCVARVALUE("cl_lagcompensation")) != 0;
-		player->m_bPredictTriggers  = Q_atoi( QUICKGETCVARVALUE("cl_predict_triggers")) != 0;
 	}
 	else
 #endif
 	{
 		player->m_bPredictWeapons  = false;
 		player->m_bLagCompensation = false;
-		player->m_bPredictTriggers = false;
 	}
 	
 
@@ -3005,7 +3024,7 @@ void CServerGameClients::ClientSetupVisibility( edict_t *pViewEntity, edict_t *p
 #define CMD_MAXBACKUP 64
 
 float CServerGameClients::ProcessUsercmds( edict_t *player, bf_read *buf, int numcmds, int totalcmds,
-	int dropped_packets, bool ignore, bool paused, int nLastCmdSequence, CommandInfo_t* pBaseClientCmdInfo )
+	int dropped_packets, bool ignore, bool paused )
 {
 	int				i;
 	CUserCmd		*from, *to;
@@ -3055,17 +3074,10 @@ float CServerGameClients::ProcessUsercmds( edict_t *player, bf_read *buf, int nu
 	if ( ignore || !pPlayer )
 	{
 		return 0.0f;
-	};
-
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
-	pBaseClientCmdInfo->m_nLastCmdSequenceRan = nLastCmdSequence;
-	pBaseClientCmdInfo->m_nNumberOfCmdsInQueue = 1;
-#else
-	pPlayer->m_pBaseClientCmdInfo = pBaseClientCmdInfo;
-#endif
+	}
 
 	MDLCACHE_CRITICAL_SECTION();
-	pPlayer->ProcessUsercmds( cmds, numcmds, totalcmds, dropped_packets, paused, nLastCmdSequence );
+	pPlayer->ProcessUsercmds( cmds, numcmds, totalcmds, dropped_packets, paused );
 
 	return TICK_INTERVAL;
 }

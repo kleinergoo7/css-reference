@@ -363,7 +363,6 @@ public:
 	// snapshot failed because the server might call CBaseEntity constructor, but the client never ack it properly.
 	// Worst case scenario 1000t (2^64-1)/1000/60/60/24/365 = 584942417 ~ years before it fails, should be enough,
 	// I won't be alive to see it anyway.
-	static uint64 			m_nGlobalSimulatedTickCount;
 
   protected:
 
@@ -773,15 +772,11 @@ public:
 	int		GetNextThinkTick( const char *szContext = NULL );
 	int		GetLastThinkTick( const char *szContext = NULL );
 
-	inline float GetSimulationTime() const
-	{
-		return m_flSimulationTime;
-	}
+	float				GetAnimTime() const;
+	void				SetAnimTime( float at );
 
-	inline void SetSimulationTime( float st )
-	{
-		m_flSimulationTime = st;
-	}
+	float				GetSimulationTime() const;
+	void				SetSimulationTime( float st );
 
 	void				SetRenderMode( RenderMode_t nRenderMode );
 	RenderMode_t		GetRenderMode() const;
@@ -822,7 +817,10 @@ public:
 	void SetRenderColorB( byte b );
 	void SetRenderColorA( byte a );
 
-	float 		m_flSimulationTime;
+	// was pev->animtime:  consider moving to CBaseAnimating
+	float		m_flPrevAnimTime;
+	CNetworkVar( float, m_flAnimTime );  // this is the point in time that the client will interpolate to position,angle,frame,etc.
+	CNetworkVar( float, m_flSimulationTime );
 
 	void IncrementInterpolationFrame(); // Call this to cause a discontinuity (teleport)
 
@@ -1851,7 +1849,6 @@ public:
 		return s_bAbsQueriesValid;
 	}
 
-	CNetworkVar( uint64, m_nSimulatedTickCount ); // keep track how many times we simulated entity
 };
 
 // Send tables exposed in this module.

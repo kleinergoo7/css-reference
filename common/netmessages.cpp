@@ -65,7 +65,7 @@ bool CLC_VoiceData::ReadFromBuffer( bf_read &buffer )
 
 const char *CLC_Move::ToString(void) const
 {
-	Q_snprintf(s_text, sizeof(s_text), "%s: new %i, backup %i, bytes %i", GetName(), 
+	Q_snprintf(s_text, sizeof(s_text), "%s: backup %i, new %i, bytes %i", GetName(), 
 		m_nNewCommands, m_nBackupCommands, Bits2Bytes(m_nLength) );
 	return s_text;
 }
@@ -77,9 +77,8 @@ bool CLC_Move::WriteToBuffer( bf_write &buffer )
 	
 	buffer.WriteUBitLong( m_nNewCommands, NUM_NEW_COMMAND_BITS );
 	buffer.WriteUBitLong( m_nBackupCommands, NUM_BACKUP_COMMAND_BITS );
-	buffer.WriteLong( m_nLastSequenceNumber );
 	
-	buffer.WriteLong( m_nLength );	
+	buffer.WriteWord( m_nLength );	
 
 	return buffer.WriteBits( m_DataOut.GetData(), m_nLength );
 }
@@ -90,8 +89,7 @@ bool CLC_Move::ReadFromBuffer( bf_read &buffer )
 
 	m_nNewCommands = buffer.ReadUBitLong( NUM_NEW_COMMAND_BITS );
 	m_nBackupCommands = buffer.ReadUBitLong( NUM_BACKUP_COMMAND_BITS );
-	m_nLastSequenceNumber = buffer.ReadLong();
-	m_nLength = buffer.ReadLong();
+	m_nLength = buffer.ReadWord();
 	m_DataIn = 	buffer;
 	return buffer.SeekRelative( m_nLength );
 }
@@ -1034,10 +1032,8 @@ const char *SVC_VoiceData::ToString(void) const
 
 bool NET_Tick::WriteToBuffer( bf_write &buffer )
 {
-    VPROF( "NET_Tick::WriteToBuffer" );
 	buffer.WriteUBitLong( GetType(), NETMSG_TYPE_BITS );
 	buffer.WriteLong( m_nTick );
-	buffer.WriteLong( m_nLagTick );
 #if PROTOCOL_VERSION > 10
 	buffer.WriteUBitLong( clamp( (int)( NET_TICK_SCALEUP * m_flHostFrameTime ), 0, 65535 ), 16 );
 	buffer.WriteUBitLong( clamp( (int)( NET_TICK_SCALEUP * m_flHostFrameTimeStdDeviation ), 0, 65535 ), 16 );
@@ -1050,7 +1046,6 @@ bool NET_Tick::ReadFromBuffer( bf_read &buffer )
 	VPROF( "NET_Tick::ReadFromBuffer" );
 
 	m_nTick = buffer.ReadLong();
-	m_nLagTick = buffer.ReadLong();
 #if PROTOCOL_VERSION > 10
 	m_flHostFrameTime				= (float)buffer.ReadUBitLong( 16 ) / NET_TICK_SCALEUP;
 	m_flHostFrameTimeStdDeviation	= (float)buffer.ReadUBitLong( 16 ) / NET_TICK_SCALEUP;
@@ -1060,7 +1055,7 @@ bool NET_Tick::ReadFromBuffer( bf_read &buffer )
 
 const char *NET_Tick::ToString(void) const
 {
-	Q_snprintf(s_text, sizeof(s_text), "%s: tick %i, lagtick %i", GetName(), m_nTick, m_nLagTick );
+	Q_snprintf(s_text, sizeof(s_text), "%s: tick %i", GetName(), m_nTick );
 	return s_text;
 }
 
@@ -1650,10 +1645,6 @@ bool SVC_PacketEntities::WriteToBuffer( bf_write &buffer )
 {
 	buffer.WriteUBitLong( GetType(), NETMSG_TYPE_BITS );
 
-	buffer.WriteVarInt64( m_nSnapshotTickCount );
-
-	buffer.WriteBytes( &m_CommandInfo, sizeof( m_CommandInfo ) );
-
 	buffer.WriteUBitLong( m_nMaxEntries, MAX_EDICT_BITS );
 	
 	buffer.WriteOneBit( m_bIsDelta?1:0 );
@@ -1679,10 +1670,6 @@ bool SVC_PacketEntities::WriteToBuffer( bf_write &buffer )
 bool SVC_PacketEntities::ReadFromBuffer( bf_read &buffer )
 {
 	VPROF( "SVC_PacketEntities::ReadFromBuffer" );
-
-	m_nSnapshotTickCount = buffer.ReadVarInt64();
-
-	buffer.ReadBytes( &m_CommandInfo, sizeof( m_CommandInfo ) );
 
 	m_nMaxEntries = buffer.ReadUBitLong( MAX_EDICT_BITS );
 	
@@ -1712,19 +1699,10 @@ bool SVC_PacketEntities::ReadFromBuffer( bf_read &buffer )
 
 const char *SVC_PacketEntities::ToString(void) const
 {
-	Q_snprintf( s_text,
-				sizeof( s_text ),
-				"%s: cmdseq %i, cmdqueue: %i, delta %i, max %i, changed %i,%s bytes %i",
-				GetName(),
-				m_CommandInfo.m_nLastCmdSequenceRan,
-				m_CommandInfo.m_nNumberOfCmdsInQueue,
-				m_nDeltaFrom,
-				m_nMaxEntries,
-				m_nUpdatedEntries,
-				m_bUpdateBaseline ? " BL update," : "",
-				Bits2Bytes( m_nLength ) );
+	Q_snprintf(s_text, sizeof(s_text), "%s: delta %i, max %i, changed %i,%s bytes %i",
+		GetName(), m_nDeltaFrom, m_nMaxEntries, m_nUpdatedEntries, m_bUpdateBaseline?" BL update,":"", Bits2Bytes(m_nLength) );
 	return s_text;
-}
+} 
 
 SVC_Menu::SVC_Menu( DIALOG_TYPE type, KeyValues *data )
 {

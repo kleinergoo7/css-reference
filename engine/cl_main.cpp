@@ -107,8 +107,6 @@ static ConVar tv_nochat	( "tv_nochat", "0", FCVAR_ARCHIVE | FCVAR_USERINFO, "Don
 static ConVar cl_LocalNetworkBackdoor( "cl_localnetworkbackdoor", "1", 0, "Enable network optimizations for single player games." );
 static ConVar cl_ignorepackets( "cl_ignorepackets", "0", FCVAR_CHEAT, "Force client to ignore packets (for debugging)." );
 static ConVar cl_playback_screenshots( "cl_playback_screenshots", "0", 0, "Allows the client to playback screenshot and jpeg commands in demos." );
-static ConVar cl_send_usercmd_on_tcp( "cl_send_usercmd_on_tcp", "1" );
-
 #if defined( STAGING_ONLY ) || defined( _DEBUG )
 static ConVar cl_block_usercommand( "cl_block_usercommand", "0", FCVAR_CHEAT, "Force client to not send usercommand (for debugging)." );
 #endif // STAGING_ONLY || _DEBUG
@@ -520,25 +518,23 @@ void CL_ReadPackets ( bool bFinalTick )
 
 	if ( !Host_ShouldRun() )
 		return;
-
+	
 	// update client times/tick
-	if (cl_clock_correction.GetInt() <= 1)
-	{
-		cl.oldtickcount = cl.GetServerTickCount();
-		if ( !cl.IsPaused() )
-		{
-			cl.SetClientTickCount( cl.GetClientTickCount() + 1 );
-			
-			// While clock correction is off, we have the old behavior of matching the client and server clocks.
-			if ( !CClockDriftMgr::IsClockCorrectionEnabled() )
-				cl.SetServerTickCount( cl.GetClientTickCount() );
 
-			g_ClientGlobalVariables.tickcount = cl.GetClientTickCount();
-			g_ClientGlobalVariables.curtime = cl.GetTime();
-		}
-		// 0 or tick_rate if simulating
-		g_ClientGlobalVariables.frametime = cl.GetFrameTime();
+	cl.oldtickcount = cl.GetServerTickCount();
+	if ( !cl.IsPaused() )
+	{
+		cl.SetClientTickCount( cl.GetClientTickCount() + 1 );
+		
+		// While clock correction is off, we have the old behavior of matching the client and server clocks.
+		if ( !CClockDriftMgr::IsClockCorrectionEnabled() )
+			cl.SetServerTickCount( cl.GetClientTickCount() );
+
+		g_ClientGlobalVariables.tickcount = cl.GetClientTickCount();
+		g_ClientGlobalVariables.curtime = cl.GetTime();
 	}
+	// 0 or tick_rate if simulating
+	g_ClientGlobalVariables.frametime = cl.GetFrameTime();
 
 	// read packets, if any in queue
 	if ( demoplayer->IsPlayingBack() && cl.m_NetChannel )
@@ -582,31 +578,6 @@ void CL_ReadPackets ( bool bFinalTick )
 	}
 #endif
 
-    if (cl_clock_correction.GetInt() >= 2)
-    {
-		if (CClockDriftMgr::IsClockCorrectionEnabled())
-		{
-			cl.oldtickcount = cl.GetServerTickCount();
-		}
-
-		// Moved after process socket so we can receive the lastest updates.
-		if ( !cl.IsPaused() )
-		{
-			// While clock correction is off, we have the old behavior of matching the client and server clocks.
-			if (CClockDriftMgr::IsClockCorrectionEnabled())
-			{
-				cl.GetClockDriftMgr().IncrementCachedTickCount(bFinalTick);
-				g_ClientGlobalVariables.tickcount = cl.GetClientTickCount();
-				g_ClientGlobalVariables.curtime = cl.GetTime();
-			}
-		}
-
-		if (CClockDriftMgr::IsClockCorrectionEnabled())
-		{
-			// 0 or tick_rate if simulating
-			g_ClientGlobalVariables.frametime = cl.GetFrameTime();
-		}
-    }
 }
 
 //-----------------------------------------------------------------------------
@@ -1429,14 +1400,6 @@ void CL_TakeSnapshotAndSwap()
 		Shader_SwapBuffers();
     }
 
-    if (g_ClientGlobalVariables.client_taking_screenshot
-          || g_ServerGlobalVariables.client_taking_screenshot)
-    {
-        CL_TakeScreenshot(NULL);
-        g_ClientGlobalVariables.client_taking_screenshot = false;
-        g_ServerGlobalVariables.client_taking_screenshot = false;
-	}
-
 	if (cl_takesnapshot)
     {        
 		// Disable threading for the duration of the screenshots, because we need to get pointers to the (complete) 
@@ -2083,7 +2046,7 @@ void CL_DecayLights (void)
 }
 
 
-void CL_ExtraMovementUpdate( float frametime )
+void CL_ExtraMouseUpdate( float frametime )
 {
 	// Not ready for commands yet.
 	if ( !cl.IsActive() )
@@ -2101,10 +2064,8 @@ void CL_ExtraMovementUpdate( float frametime )
 		return;
 #endif
 
-	int nextcommandnr = cl.lastoutgoingcommand + cl.chokedcommands + 1;
-
 	// Have client .dll create and store usercmd structure
-	g_ClientDLL->ExtraMovementSample( cl.GetClockDriftMgr().m_nNumberOfTicks, nextcommandnr, frametime, !cl.m_bPaused );
+	g_ClientDLL->ExtraMouseSample( frametime, !cl.m_bPaused );
 }
 
 /*
@@ -2121,51 +2082,15 @@ void CL_SendMove( void )
 		return;
 #endif // STAGING_ONLY || _DEBUG
 
-#ifdef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
-	int sequencenr = cl.lastoutgoingcommand + 1;
-	int finalsequencenr = sequencenr + cl.chokedcommands;
+	byte data[ MAX_CMD_BUFFER ];
+	
+	int nextcommandnr = cl.lastoutgoingcommand + cl.chokedcommands + 1;
 
-	auto SendCmd = []( int sequencenr )
-	{
-		ALIGN4 byte data[MAX_CMD_BUFFER] ALIGN4_POST;
+	// send the client update packet
 
-		CLC_Move moveMsg;
-		moveMsg.m_DataOut.StartWriting( data, sizeof( data ) );
-		moveMsg.m_nLastSequenceNumber = sequencenr;
-		moveMsg.m_nBackupCommands	  = 0;
-		moveMsg.m_nNewCommands		  = 1;
-
-		if ( g_ClientDLL->WriteUsercmdDeltaToBuffer( &moveMsg.m_DataOut, -1, sequencenr, true ) )
-		{
-			ALIGN4 byte finaldata[MAX_CMD_BUFFER + sizeof( CLC_Move )] ALIGN4_POST;
-
-			bf_write bfmovemsg( finaldata, sizeof( finaldata ) );
-
-			moveMsg.WriteToBuffer( bfmovemsg );
-
-			if ( cl_send_usercmd_on_tcp.GetBool() )
-			{
-				cl.m_NetChannel->SendReliableIMMM( bfmovemsg );
-			}
-			else
-			{
-				cl.m_NetChannel->SendData( bfmovemsg, false );
-			}
-		}
-	};
-
-	do
-	{
-		SendCmd( sequencenr );
-		sequencenr++;
-	}
-	while ( sequencenr < finalsequencenr );
-#else
-
-	ALIGN4 byte data[ MAX_CMD_BUFFER ] ALIGN4_POST;
+	CLC_Move moveMsg;
 
 	moveMsg.m_DataOut.StartWriting( data, sizeof( data ) );
-	moveMsg.m_nLastSequenceNumber = sequencenr;
 
 	// Determine number of backup commands to send along
 	int cl_cmdbackup = 2;
@@ -2192,25 +2117,12 @@ void CL_SendMove( void )
 
 	if ( bOK )
 	{
-		ALIGN4 byte finaldata[MAX_CMD_BUFFER + sizeof( CLC_Move )] ALIGN4_POST;
-
-		bf_write bfmovemsg( finaldata, sizeof( finaldata ) );
-
-		moveMsg.WriteToBuffer( bfmovemsg );
-
-		if ( cl_send_usercmd_on_tcp.GetBool() )
-		{
-			cl.m_NetChannel->SendReliableIMMM( bfmovemsg );
-		}
-		else
-		{
-			cl.m_NetChannel->SendData( bfmovemsg, false );
-		}
+		// only write message if all usercmds were written correctly, otherwise parsing would fail
+		cl.m_NetChannel->SendNetMsg( moveMsg );
 	}
-#endif
 }
 
-void CL_Move(float frametime, bool bFinalTick )
+void CL_Move(float accumulated_extra_samples, bool bFinalTick )
 {
 	if ( !cl.IsConnected() )
 		return;
@@ -2244,13 +2156,11 @@ void CL_Move(float frametime, bool bFinalTick )
 	// don't send packets if update time not reached or chnnel still sending
 	// in loopback mode don't send only if host_limitlocal is enabled
 
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 	if ( ( !cl.m_NetChannel->IsLoopback() || host_limitlocal.GetInt() ) &&
 		 ( ( net_time < cl.m_flNextCmdTime ) || !cl.m_NetChannel->CanPacket()  || !bFinalTick ) )
 	{
 		bSendPacket = false;
 	}
-#endif
 
 	if ( cl.IsActive() )
 	{
@@ -2258,20 +2168,10 @@ void CL_Move(float frametime, bool bFinalTick )
 
 		int nextcommandnr = cl.lastoutgoingcommand + cl.chokedcommands + 1;
 
-		// TODO_ENHANCED:
-		// Sooo why do we ignore interval per tick overlap here?
-		// Because the mouse accumulators even in low fps are always reset to zero anyway after the first tick.
-		// Movements will be instead calculate inside CL_ExtraMovementSample with the correct frametime.
-
-		// Doing host_state.interval_per_tick - frametime was just to calculate the previous frametime, but it has issues:
-		// Before even if you had low fps, the mouse will only be updated only once even if CreateMove is called multiple times.
-		// So basically, no matter the frametime you had, the mouse will never update its angles anyway with the correct amount (multiple interval per ticks.);
-		// Because GetRawMouseAccumulators will always be zero, except with old behavior with GetCursorPos.
-		// So, instead the frametime has been divided by the number ticks been ran, so we get the right amount to adjust everytime.
-		// Technically it's even safe to remove now the calculation for movements since they'll calculated inside CL_ExtraMovementSample now.
+		// Have client .dll create and store usercmd structure
 		g_ClientDLL->CreateMove( 
 			nextcommandnr, 
-			frametime,
+			host_state.interval_per_tick - accumulated_extra_samples,
 			!cl.IsPaused() );
 
 		// Store new usercmd to dem file
@@ -2287,10 +2187,8 @@ void CL_Move(float frametime, bool bFinalTick )
 		}
 		else
 		{
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 			// netchanll will increase internal outgoing sequnce number too
-			cl.m_NetChannel->SetChoked();
-#endif
+			cl.m_NetChannel->SetChoked();	
 			// Mark command as held back so we'll send it next time
 			cl.chokedcommands++;
 		}
@@ -2324,50 +2222,15 @@ void CL_Move(float frametime, bool bFinalTick )
 	}
 
 	if ( cl.IsActive() )
-    {
-        // TODO_ENHANCED:
-        // When fps is lower than tickrate,
-        // the server doesn't really know how many ticks were processed this frame client-side.
-        //
-        // When the client tick count is sent to server, sv_max_usercmd_future_ticks doesn't take into account when
-        // multiple commands are ran from client because it had low fps.
-        // We could probably store in CUserCmd structure the current tick number to account for that ?
-        // This works anyway.
-        NET_Tick mymsg( cl.m_nDeltaTick, cl.m_ClockDriftMgr.m_nCachedRealClientTick + g_ClientGlobalVariables.currenttick, host_frametime_unbounded, host_frametime_stddeviation );
-
-		// TODO_ENHANCED: this relies too much on UDP due to full (non-delta) entities update
-		// if ( cl_send_usercmd_on_tcp.GetBool() )
-		// {
-		// 	ALIGN4 static char buffer[16 + sizeof( NET_Tick )] ALIGN4_POST;
-		// 	bf_write bf( buffer, sizeof( buffer ) );
-		// 	mymsg.WriteToBuffer( bf );
-		// 	cl.m_NetChannel->SendReliableIMMM( bf );
-		// }
-		// else
-		// {
-			cl.m_NetChannel->SendNetMsg( mymsg );
-		// }
+	{
+		NET_Tick mymsg( cl.m_nDeltaTick, host_frametime_unbounded, host_frametime_stddeviation );
+		cl.m_NetChannel->SendNetMsg( mymsg );
 	}
 
 	//COM_Log( "cl.log", "Sending command number %i(%i) to server\n", cl.m_NetChan->m_nOutSequenceNr, cl.m_NetChan->m_nOutSequenceNr & CL_UPDATE_MASK );
 
-	// TODO_ENHANCED: FIXME, we need to send nops... yes...  otherwise it doesn't send anything.
-	// One day, maybe we could get rid of UDP to get more reliable surf/bhop gameplay
-	static bf_write nopmsg = []()
-	{
-		ALIGN4 static char buffer[32] ALIGN4_POST;
-		bf_write bf( buffer, sizeof( buffer ) );
-		bf.WriteUBitLong( net_NOP, NETMSG_TYPE_BITS );
-		return bf;
-	}();
-
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 	// Remember outgoing command that we are sending
-	cl.lastoutgoingcommand = cl.m_NetChannel->SendDatagram( &nopmsg );
-#else
-	cl.m_NetChannel->SendDatagram( &nopmsg );
-	cl.lastoutgoingcommand += cl.chokedcommands + 1;
-#endif
+	cl.lastoutgoingcommand = cl.m_NetChannel->SendDatagram( NULL );
 
 	cl.chokedcommands = 0;
 
@@ -2887,30 +2750,22 @@ ConVar cl_language( "cl_language", "english", FCVAR_USERINFO, "Language (from HK
 void CL_InitLanguageCvar()
 {
 	Msg("CL_InitLanguageCvar\n");
+	// LOCAL (retail parity for headless/CI runs): an explicit -language
+	// parm wins over Steam/host-locale detection, and the host LANG
+	// environment no longer selects the UI language (it produced
+	// German/Czech menus depending on the shell locale).
+	if ( CommandLine()->CheckParm( "-language" ) )
+	{
+		cl_language.SetValue( CommandLine()->ParmValue( "-language", "english") );
+		return;
+	}
+
 	if ( Steam3Client().SteamApps() )
 	{
 		cl_language.SetValue( Steam3Client().SteamApps()->GetCurrentGameLanguage() );
 	}
 	else
 	{
-		char *szLang = getenv("LANG");
-
-		if ( CommandLine()->CheckParm( "-language" ) )
-		{
-			cl_language.SetValue( CommandLine()->ParmValue( "-language", "english") );
-			return;
-		}
-		else if( szLang )
-		{
-			ELanguage lang = PchLanguageICUCodeToELanguage(szLang, k_Lang_English);
-			const char *szShortLang = GetLanguageShortName(lang);
-			if( Q_strncmp(szShortLang, "none", 4) != 0 )
-			{
-				cl_language.SetValue( szShortLang );
-				return;
-			}
-		}
-
 		cl_language.SetValue( "english" );
 	}
 }

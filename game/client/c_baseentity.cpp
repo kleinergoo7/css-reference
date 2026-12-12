@@ -6,6 +6,7 @@
 //===========================================================================//
 #include "cbase.h"
 #include "c_baseentity.h"
+#include "gamestringpool.h"
 #include "convar.h"
 #include "iconvar.h"
 #include "interpolatedvar.h"
@@ -56,6 +57,26 @@ static bool g_bWasSkipping = (bool)-1;
 static bool g_bWasThreaded =(bool)-1;
 static int  g_nThreadModeTicks = 0;
 
+void cc_cl_interp_all_changed( IConVar *pConVar, const char *pOldString, float flOldValue )
+{
+	ConVarRef var( pConVar );
+	if ( var.GetInt() )
+	{
+		C_BaseEntityIterator iterator;
+		C_BaseEntity *pEnt;
+		while ( (pEnt = iterator.Next()) != NULL )	
+		{
+			if ( pEnt->ShouldInterpolate() )
+			{
+				pEnt->AddToInterpolationList();
+			}
+		}
+	}
+}
+
+static ConVar  cl_extrapolate( "cl_extrapolate", "1", FCVAR_CHEAT, "Enable/disable extrapolation if interpolation history runs out." );
+static ConVar  cl_interp_npcs( "cl_interp_npcs", "0.0", FCVAR_USERINFO, "Interpolate NPC positions starting this many seconds in past (or cl_interp, if greater)" );  
+static ConVar  cl_interp_all( "cl_interp_all", "0", 0, "Disable interpolation list optimizations.", 0, 0, 0, 0, cc_cl_interp_all_changed );
 ConVar  r_drawmodeldecals( "r_drawmodeldecals", "1" );
 extern ConVar	cl_showerror;
 C_BasePlayer *C_BaseEntity::m_pPredictionPlayer = NULL;
@@ -387,6 +408,62 @@ static void RecvProxy_Solid( const CRecvProxyData *pData, void *pStruct, void *p
 	((C_BaseEntity*)pStruct)->SetSolid( (SolidType_t)pData->m_Value.m_Int );
 }
 
+void RecvProxy_AnimTime( const CRecvProxyData *pData, void *pStruct, void *pOut )
+{
+	C_BaseEntity *pEntity = ( C_BaseEntity * )pStruct;
+	Assert( pOut == &pEntity->m_flAnimTime );
+
+	int t;
+	int tickbase;
+	int addt;
+
+	// Unpack the data.
+	addt	= pData->m_Value.m_Int;
+
+	// Note, this needs to be encoded relative to packet timestamp, not raw client clock
+	tickbase = gpGlobals->GetNetworkBase( gpGlobals->tickcount, pEntity->entindex() );
+
+	t = tickbase;
+											//  and then go back to floating point time.
+	t += addt;				// Add in an additional up to 256 100ths from the server
+
+	// center m_flAnimTime around current time.
+	while (t < gpGlobals->tickcount - 127)
+		t += 256;
+	while (t > gpGlobals->tickcount + 127)
+		t -= 256;
+	
+	pEntity->m_flAnimTime = ( t * TICK_INTERVAL );
+}
+
+void RecvProxy_SimulationTime( const CRecvProxyData *pData, void *pStruct, void *pOut )
+{
+	C_BaseEntity *pEntity = ( C_BaseEntity * )pStruct;
+	Assert( pOut == &pEntity->m_flSimulationTime );
+
+	int t;
+	int tickbase;
+	int addt;
+
+	// Unpack the data.
+	addt	= pData->m_Value.m_Int;
+
+	// Note, this needs to be encoded relative to packet timestamp, not raw client clock
+	tickbase = gpGlobals->GetNetworkBase( gpGlobals->tickcount, pEntity->entindex() );
+
+	t = tickbase;
+											//  and then go back to floating point time.
+	t += addt;				// Add in an additional up to 256 100ths from the server
+
+	// center m_flSimulationTime around current time.
+	while (t < gpGlobals->tickcount - 127)
+		t += 256;
+	while (t > gpGlobals->tickcount + 127)
+		t -= 256;
+	
+	pEntity->m_flSimulationTime = ( t * TICK_INTERVAL );
+}
+
 static void RecvProxy_SolidFlags( const CRecvProxyData *pData, void *pStruct, void *pOut )
 {
 	((C_BaseEntity*)pStruct)->SetSolidFlags( pData->m_Value.m_Int );
@@ -450,6 +527,7 @@ void RecvProxy_LocalVelocityZ( const CRecvProxyData *pData, void *pStruct, void 
 }
 
 BEGIN_RECV_TABLE_NOBASE( C_BaseEntity, DT_AnimTimeMustBeFirst )
+	RecvPropInt( RECVINFO(m_flAnimTime), 0, RecvProxy_AnimTime ),
 END_RECV_TABLE()
 
 #ifndef NO_ENTITY_PREDICTION
@@ -461,6 +539,7 @@ END_RECV_TABLE()
 
 BEGIN_RECV_TABLE_NOBASE(C_BaseEntity, DT_BaseEntity)
 	RecvPropDataTable( "AnimTimeMustBeFirst", 0, 0, &REFERENCE_RECV_TABLE(DT_AnimTimeMustBeFirst) ),
+	RecvPropInt( RECVINFO(m_flSimulationTime), 0, RecvProxy_SimulationTime ),
 	RecvPropInt( RECVINFO( m_ubInterpolationFrame ) ),
 
 	RecvPropVector( RECVINFO_NAME( m_vecNetworkOrigin, m_vecOrigin ) ),
@@ -511,7 +590,6 @@ BEGIN_RECV_TABLE_NOBASE(C_BaseEntity, DT_BaseEntity)
 	RecvPropFloat		( RECVINFO(m_vecVelocity[2]), 0, RecvProxy_LocalVelocityZ ),
 
 	RecvPropVector		( RECVINFO( m_vecBaseVelocity ) ),
-	RecvPropInt			( RECVINFO( m_nSimulatedTickCount ) ),
 
 #ifdef TF_CLIENT_DLL
 	RecvPropArray3( RECVINFO_ARRAY(m_nModelIndexOverrides),	RecvPropInt( RECVINFO(m_nModelIndexOverrides[0]) ) ),
@@ -703,15 +781,13 @@ void C_BaseEntity::SetTextureFrameIndex( int iIndex )
 // Functions.
 //-----------------------------------------------------------------------------
 C_BaseEntity::C_BaseEntity() : 
-	m_iv_vecOrigin( "C_BaseEntity::m_iv_vecOrigin", &m_vecOrigin, CIVLatchType::SIMULATION ),
-	m_iv_angRotation( "C_BaseEntity::m_iv_angRotation", &m_angRotation, CIVLatchType::SIMULATION ),
-	m_iv_vecVelocity( "C_BaseEntity::m_iv_vecVelocity", &m_vecVelocity, CIVLatchType::SIMULATION ),
-	m_iv_nSimulatedTickCount( "C_BaseEntity::m_iv_nSimulatedTickCount", &m_nInterpolatedSimulatedTickCount, CIVLatchType::SIMULATION )
+	m_iv_vecOrigin( "C_BaseEntity::m_iv_vecOrigin" ),
+	m_iv_angRotation( "C_BaseEntity::m_iv_angRotation" ),
+	m_iv_vecVelocity( "C_BaseEntity::m_iv_vecVelocity" )
 {
-	AddVar( &m_iv_vecOrigin );
-	AddVar( &m_iv_angRotation );
-	AddVar( &m_iv_nSimulatedTickCount );
-
+	AddVar( &m_vecOrigin, &m_iv_vecOrigin, LATCH_SIMULATION_VAR );
+	AddVar( &m_angRotation, &m_iv_angRotation, LATCH_SIMULATION_VAR );
+	
 	// Removing this until we figure out why velocity introduces view hitching.
 	// One possible fix is removing the player->ResetLatched() call in CGameMovement::FinishDuck(), 
 	// but that re-introduces a third-person hitching bug.  One possible cause is the abrupt change
@@ -782,8 +858,6 @@ C_BaseEntity::C_BaseEntity() :
 #endif
 
 	ParticleProp()->Init( this );
-	m_nSimulatedTickCount = 0;
-	m_iv_nSimulatedTickCount.GetLastKnownValue() = 0;
 	SetTouch( NULL );
 	SetThink( NULL );
 	m_iClassname = MAKE_STRING( typeid( *this ).name() );
@@ -805,7 +879,6 @@ C_BaseEntity::~C_BaseEntity()
 #endif
 	RemoveFromInterpolationList();
 	RemoveFromTeleportList();
-	m_InterpolatedVariableList.variables.RemoveAll();
 }
 
 void C_BaseEntity::Clear( void )
@@ -832,6 +905,8 @@ void C_BaseEntity::Clear( void )
 	m_vecViewOffset.Init();
 	m_vecBaseVelocity.Init();
 	m_nModelIndex = 0;
+	m_flAnimTime = 0;
+	m_flSimulationTime = 0;
 	SetSolid( SOLID_NONE );
 	SetSolidFlags( 0 );
 	SetMoveCollide( MOVECOLLIDE_DEFAULT );
@@ -910,6 +985,8 @@ bool C_BaseEntity::Init( int entnum, int iSerialNum )
 
 	CollisionProp()->CreatePartitionHandle();
 
+	Interp_SetupMappings( GetVarMapping() );
+
 	m_nCreationTick = gpGlobals->tickcount;
 
 	return true;
@@ -937,6 +1014,8 @@ bool C_BaseEntity::InitializeAsClientEntity( const char *pszModelName, RenderGro
 	{
 		nModelIndex = -1;
 	}
+
+	Interp_SetupMappings( GetVarMapping() );
 
 	return InitializeAsClientEntityByIndex( nModelIndex, renderGroup );
 }
@@ -1941,6 +2020,59 @@ void C_BaseEntity::MarkMessageReceived()
 // Purpose: Entity is about to be decoded from the network stream
 // Input  : bnewentity - is this a new entity this update?
 //-----------------------------------------------------------------------------
+void C_BaseEntity::Interp_SetupMappings( VarMapping_t *map )
+{
+	if( !map )
+		return;
+
+	int c = map->m_Entries.Count();
+	for ( int i = 0; i < c; i++ )
+	{
+		VarMapEntry_t *e = &map->m_Entries[ i ];
+		IInterpolatedVar *watcher = e->watcher;
+		void *data = e->data;
+		int type = e->type;
+
+		watcher->Setup( data, type );
+		watcher->SetInterpolationAmount( GetInterpolationAmount( watcher->GetType() ) ); 
+	}
+}
+
+void C_BaseEntity::Interp_RestoreToLastNetworked( VarMapping_t *map )
+{
+	VPROF( "C_BaseEntity::Interp_RestoreToLastNetworked" );
+
+	PREDICTION_TRACKVALUECHANGESCOPE_ENTITY( this, "restoretolastnetworked" );
+
+	Vector oldOrigin = GetLocalOrigin();
+	QAngle oldAngles = GetLocalAngles();
+	Vector oldVel = GetLocalVelocity();
+
+	int c = map->m_Entries.Count();
+	for ( int i = 0; i < c; i++ )
+	{
+		VarMapEntry_t *e = &map->m_Entries[ i ];
+		IInterpolatedVar *watcher = e->watcher;
+		watcher->RestoreToLastNetworked();
+	}
+
+	BaseInterpolatePart2( oldOrigin, oldAngles, oldVel, 0 );
+}
+
+void C_BaseEntity::Interp_UpdateInterpolationAmounts( VarMapping_t *map )
+{
+	if( !map )
+		return;
+
+	int c = map->m_Entries.Count();
+	for ( int i = 0; i < c; i++ )
+	{
+		VarMapEntry_t *e = &map->m_Entries[ i ];
+		IInterpolatedVar *watcher = e->watcher;
+		watcher->SetInterpolationAmount( GetInterpolationAmount( watcher->GetType() ) ); 
+	}
+}
+
 void C_BaseEntity::PreDataUpdate( DataUpdateType_t updateType )
 {
 	VPROF( "C_BaseEntity::PreDataUpdate" );
@@ -1958,18 +2090,7 @@ void C_BaseEntity::PreDataUpdate( DataUpdateType_t updateType )
 
 	if ( !bnewentity )
 	{
-		Vector oldOrigin = GetLocalOrigin();
-		QAngle oldAngles = GetLocalAngles();
-		Vector oldVel = GetLocalVelocity();
-
-		m_InterpolatedVariableList.RestoreToLastKnownValue();
-
-		BaseInterpolatePart2( oldOrigin, oldAngles, oldVel, 0 );
-
-		// TODO_ENHANCED:
-		// This is needed, technically we should need to call BaseInterpolate2 and compare old values,
-		// but there's a bug where origin is the same.
-		// InvalidatePhysicsRecursive( POSITION_CHANGED | ANGLES_CHANGED | VELOCITY_CHANGED );
+		Interp_RestoreToLastNetworked( GetVarMapping() );
 	}
 
 	if ( bnewentity && !IsClientCreated() )
@@ -2388,14 +2509,6 @@ void C_BaseEntity::PostDataUpdate( DataUpdateType_t updateType )
 
 	PREDICTION_TRACKVALUECHANGESCOPE_ENTITY( this, "postdataupdate" );
 
-	if ( updateType == DATA_UPDATE_CREATED )
-	{
-		MapEntity_ParseAllEntities( this, engine->GetMapEntitiesString() );
-		// TODO_ENHANCED: Force recalc because SetAbsOrigin is getting called with a parent sometimes which causes plenty of others issues
-		InvalidatePhysicsRecursive( POSITION_CHANGED | ANGLES_CHANGED | VELOCITY_CHANGED );
-		CalcAbsolutePosition();
-	}
-
 	// NOTE: This *has* to happen first. Otherwise, Origin + angles may be wrong 
 	if ( m_nRenderFX == kRenderFxRagdoll && updateType == DATA_UPDATE_CREATED )
 	{
@@ -2419,31 +2532,30 @@ void C_BaseEntity::PostDataUpdate( DataUpdateType_t updateType )
 
 	if ( m_nOldRenderMode != m_nRenderMode )
 	{
-		SetRenderMode( ( RenderMode_t )m_nRenderMode, true );
+		SetRenderMode( (RenderMode_t)m_nRenderMode, true );
 	}
 
-	m_nInterpolatedSimulatedTickCount = m_nSimulatedTickCount;
+	bool animTimeChanged = ( m_flAnimTime != m_flOldAnimTime ) ? true : false;
+	bool originChanged = ( m_vecOldOrigin != GetLocalOrigin() ) ? true : false;
+	bool anglesChanged = ( m_vecOldAngRotation != GetLocalAngles() ) ? true : false;
+	bool simTimeChanged = ( m_flSimulationTime != m_flOldSimulationTime ) ? true : false;
 
-	bool simtickCountChanged = m_nSimulatedTickCount != m_iv_nSimulatedTickCount.GetLastKnownValue();
-	bool bPredictable		 = GetPredictable();
+	// Detect simulation changes 
+	bool simulationChanged = originChanged || anglesChanged || simTimeChanged;
+
+	bool bPredictable = GetPredictable();
 
 	// For non-predicted and non-client only ents, we need to latch network values into the interpolation histories
 	if ( !bPredictable && !IsClientCreated() )
 	{
-		// TODO_ENHANCED: this is just being paranoid right now.
-		if ( m_iv_nSimulatedTickCount.GetLastKnownValue() > m_nSimulatedTickCount && m_nSimulatedTickCount != 0 )
+		if ( animTimeChanged )
 		{
-			Error( "Simulated entity %i has rolled back which is probably a bug with SendSnapshot sending out of "
-				   "order old(%lld) != new(%lld)",
-				   index,
-				   m_iv_nSimulatedTickCount.GetLastKnownValue(),
-				   m_nSimulatedTickCount );
+			OnLatchInterpolatedVariables( LATCH_ANIMATION_VAR );
 		}
 
-		// If we received an update, we can safely increase the amount of ticks to interpolate with.
-		if ( simtickCountChanged )
+		if ( simulationChanged )
 		{
-			OnLatchInterpolatedVariables( CIVLatchType::SIMULATION );
+			OnLatchInterpolatedVariables( LATCH_SIMULATION_VAR );
 		}
 	}
 	// For predictables, we also need to store off the last networked value
@@ -2451,11 +2563,6 @@ void C_BaseEntity::PostDataUpdate( DataUpdateType_t updateType )
 	{
 		// Just store off last networked value for use in prediction
 		OnStoreLastNetworkedValue();
-	}
-	else
-	{
-		// Should never happen, a client created class calling PostDataUpdate ? I have no idea.
-		Error( "What to do with it %s:%s:%i ...\n", GetDebugName(), GetEntityName(), index );
 	}
 
 	// Deal with hierarchy. Have to do it here (instead of in a proxy)
@@ -2498,7 +2605,7 @@ void C_BaseEntity::PostDataUpdate( DataUpdateType_t updateType )
 	UpdatePartitionListEntry();
 	
 	// Add the entity to the nointerp list.
-	if ( !IsClientCreated() && !bPredictable )
+	if ( !IsClientCreated() )
 	{
 		if ( Teleported() || IsNoInterpolationFrame() )
 			AddToTeleportList();
@@ -2509,8 +2616,6 @@ void C_BaseEntity::PostDataUpdate( DataUpdateType_t updateType )
 	{
 		UpdateVisibility();
 	}
-
-	Activate();
 }
 
 //-----------------------------------------------------------------------------
@@ -2622,7 +2727,19 @@ void C_BaseEntity::OnStoreLastNetworkedValue()
 		MoveToLastReceivedPosition( true );
 	}
 
-	m_InterpolatedVariableList.SaveLastKnownValue();
+	int c = m_VarMap.m_Entries.Count();
+	for ( int i = 0; i < c; i++ )
+	{
+		VarMapEntry_t *e = &m_VarMap.m_Entries[ i ];
+		IInterpolatedVar *watcher = e->watcher;
+
+		int type = watcher->GetType();
+
+		if ( type & EXCLUDE_AUTO_LATCH )
+			continue;
+
+		watcher->NoteLastNetworkedValue();
+	}
 
 	if ( bRestore )
 	{
@@ -2637,21 +2754,62 @@ void C_BaseEntity::OnStoreLastNetworkedValue()
 // Input  : *pState - the (mostly) previous state data
 //-----------------------------------------------------------------------------
 
-void C_BaseEntity::OnLatchInterpolatedVariables( CIVLatchType LatchType, bool bUpdateLastNetworkedValue )
+float C_BaseEntity::GetLastChangeTime( int flags )
 {
-	for ( auto&& variable : m_InterpolatedVariableList.variables )
+	if ( GetPredictable() || IsClientCreated() )
 	{
-		if ( variable->LatchType() == LatchType )
-		{
-			variable->PushWithTickBase( gpGlobals->snapshot_tickcount );
-
-			if ( bUpdateLastNetworkedValue )
-			{
-				variable->SaveLastKnownValue();
-			}
-		}
+		return gpGlobals->curtime;
+	}
+	
+	// make sure not both flags are set, we can't resolve that
+	Assert( !( (flags & LATCH_ANIMATION_VAR) && (flags & LATCH_SIMULATION_VAR) ) );
+	
+	if ( flags & LATCH_ANIMATION_VAR )
+	{
+		return GetAnimTime();
 	}
 
+	if ( flags & LATCH_SIMULATION_VAR )
+	{
+		float st = GetSimulationTime();
+		if ( st == 0.0f )
+		{
+			return gpGlobals->curtime;
+		}
+		return st;
+	}
+
+	Assert( 0 );
+
+	return gpGlobals->curtime;
+}
+
+void C_BaseEntity::OnLatchInterpolatedVariables( int flags )
+{
+	float changetime = GetLastChangeTime( flags );
+
+	bool bUpdateLastNetworkedValue = !(flags & INTERPOLATE_OMIT_UPDATE_LAST_NETWORKED) ? true : false;
+
+	PREDICTION_TRACKVALUECHANGESCOPE_ENTITY( this, bUpdateLastNetworkedValue ? "latch+net" : "latch" );
+
+	int c = m_VarMap.m_Entries.Count();
+	for ( int i = 0; i < c; i++ )
+	{
+		VarMapEntry_t *e = &m_VarMap.m_Entries[ i ];
+		IInterpolatedVar *watcher = e->watcher;
+
+		int type = watcher->GetType();
+
+		if ( !(type & flags) )
+			continue;
+
+		if ( type & EXCLUDE_AUTO_LATCH )
+			continue;
+
+		if ( watcher->NoteChanged( changetime, bUpdateLastNetworkedValue ) )
+			e->m_bNeedsToInterpolate = true;
+	}
+	
 	if ( ShouldInterpolate() )
 	{
 		AddToInterpolationList();
@@ -2659,18 +2817,147 @@ void C_BaseEntity::OnLatchInterpolatedVariables( CIVLatchType LatchType, bool bU
 }
 
 
-void C_BaseEntity::ClearInterpolationHistory( CIVLatchType LatchType )
+void C_BaseEntity::Interp_Reset( VarMapping_t *map )
 {
-	for ( auto&& variable : m_InterpolatedVariableList.variables )
+	PREDICTION_TRACKVALUECHANGESCOPE_ENTITY( this, "reset" );
+	int c = map->m_Entries.Count();
+	for ( int i = 0; i < c; i++ )
 	{
-		if ( variable->LatchType() == LatchType )
+		VarMapEntry_t *e = &map->m_Entries[ i ];
+		IInterpolatedVar *watcher = e->watcher;
+
+		watcher->Reset();
+	}
+}
+
+inline int C_BaseEntity::Interp_Interpolate( VarMapping_t *map, float currentTime )
+{
+	int bNoMoreChanges = 1;
+	if ( currentTime < map->m_lastInterpolationTime )
+	{
+		for ( int i = 0; i < map->m_nInterpolatedEntries; i++ )
 		{
-			variable->ClearHistory();
+			VarMapEntry_t *e = &map->m_Entries[ i ];
+
+			e->m_bNeedsToInterpolate = true;
+		}
+	}
+	map->m_lastInterpolationTime = currentTime;
+
+	for ( int i = 0; i < map->m_nInterpolatedEntries; i++ )
+	{
+		VarMapEntry_t *e = &map->m_Entries[ i ];
+
+		if ( !e->m_bNeedsToInterpolate )
+			continue;
+			
+		IInterpolatedVar *watcher = e->watcher;
+		Assert( !( watcher->GetType() & EXCLUDE_AUTO_INTERPOLATE ) );
+
+
+		if ( watcher->Interpolate( currentTime ) )
+			e->m_bNeedsToInterpolate = false;
+		else
+			bNoMoreChanges = 0;
+	}
+
+	return bNoMoreChanges;
+}
+
+static float AdjustInterpolationAmount( C_BaseEntity *pEntity, float baseInterpolation )
+{
+	if ( cl_interp_npcs.GetFloat() > 0 )
+	{
+		const float minNPCInterpolationTime = cl_interp_npcs.GetFloat();
+		const float minNPCInterpolation = TICK_INTERVAL * ( TIME_TO_TICKS( minNPCInterpolationTime ) + 1 );
+
+		if ( minNPCInterpolation > baseInterpolation )
+		{
+			while ( pEntity )
+			{
+				if ( pEntity->IsNPC() )
+					return minNPCInterpolation;
+
+				pEntity = pEntity->GetMoveParent();
+			}
+		}
+	}
+
+	return baseInterpolation;
+}
+
+float C_BaseEntity::GetInterpolationAmount( int flags )
+{
+	// If single player server is "skipping ticks" everything needs to interpolate for a bit longer
+	int serverTickMultiple = 1;
+	if ( IsSimulatingOnAlternateTicks() )
+	{
+		serverTickMultiple = 2;
+	}
+
+	if ( GetPredictable() || IsClientCreated() )
+	{
+		return TICK_INTERVAL * serverTickMultiple;
+	}
+
+	// Always fully interpolate during multi-player or during demo playback, if the recorded
+	// demo was recorded locally.
+	const bool bPlayingDemo = engine->IsPlayingDemo();
+	const bool bPlayingMultiplayer = !bPlayingDemo && ( gpGlobals->maxClients > 1 );
+	const bool bPlayingNonLocallyRecordedDemo = bPlayingDemo && !engine->IsPlayingDemoALocallyRecordedDemo();
+	if ( bPlayingMultiplayer || bPlayingNonLocallyRecordedDemo )
+	{
+		return AdjustInterpolationAmount( this, TICKS_TO_TIME( TIME_TO_TICKS( GetClientInterpAmount() ) + serverTickMultiple ) );
+	}
+
+	int expandedServerTickMultiple = serverTickMultiple;
+	if ( IsEngineThreaded() )
+	{
+		expandedServerTickMultiple += g_nThreadModeTicks;
+	}
+
+	if ( IsAnimatedEveryTick() && IsSimulatedEveryTick() )
+	{
+		return TICK_INTERVAL * expandedServerTickMultiple;
+	}
+
+	if ( ( flags & LATCH_ANIMATION_VAR ) && IsAnimatedEveryTick() )
+	{
+		return TICK_INTERVAL * expandedServerTickMultiple;
+	}
+	if ( ( flags & LATCH_SIMULATION_VAR ) && IsSimulatedEveryTick() )
+	{
+		return TICK_INTERVAL * expandedServerTickMultiple;
+	}
+
+	return AdjustInterpolationAmount( this, TICKS_TO_TIME( TIME_TO_TICKS( GetClientInterpAmount() ) + serverTickMultiple ) );
+}
+
+void C_BaseEntity::CheckCLInterpChanged()
+{
+	float flCurValue_Interp = GetClientInterpAmount();
+	static float flLastValue_Interp = flCurValue_Interp;
+
+	float flCurValue_InterpNPCs = cl_interp_npcs.GetFloat();
+	static float flLastValue_InterpNPCs = flCurValue_InterpNPCs;
+	
+	if ( flLastValue_Interp != flCurValue_Interp || 
+		 flLastValue_InterpNPCs != flCurValue_InterpNPCs  )
+	{
+		flLastValue_Interp = flCurValue_Interp;
+		flLastValue_InterpNPCs = flCurValue_InterpNPCs;
+	
+		// Tell all the existing entities to update their interpolation amounts to account for the change.
+		C_BaseEntityIterator iterator;
+		C_BaseEntity *pEnt;
+		while ( (pEnt = iterator.Next()) != NULL )
+		{
+			pEnt->Interp_UpdateInterpolationAmounts( pEnt->GetVarMapping() );
 		}
 	}
 }
 
-int CBaseEntity::BaseInterpolatePart1( size_t nAmountOfTicks, float flInterpolationAmountFrac, Vector &oldOrigin, QAngle &oldAngles, Vector &oldVel, int &bNoMoreChanges )
+int CBaseEntity::BaseInterpolatePart1( float &currentTime, Vector &oldOrigin, QAngle &oldAngles, Vector &oldVel, int &bNoMoreChanges )
 {
 	// Don't mess with the world!!!
 	bNoMoreChanges = 1;
@@ -2684,46 +2971,25 @@ int CBaseEntity::BaseInterpolatePart1( size_t nAmountOfTicks, float flInterpolat
 		return INTERPOLATE_STOP;
 	}
 
+
+	if ( GetPredictable() || IsClientCreated() )
+	{
+		C_BasePlayer *localplayer = C_BasePlayer::GetLocalPlayer();
+		if ( localplayer && currentTime == gpGlobals->curtime )
+		{
+			currentTime = localplayer->GetFinalPredictedTime();
+			currentTime -= TICK_INTERVAL;
+			currentTime += ( gpGlobals->interpolation_amount * TICK_INTERVAL );
+		}
+	}
+
 	oldOrigin = m_vecOrigin;
 	oldAngles = m_angRotation;
 	oldVel = m_vecVelocity;
 
-	extern ConVar cl_interp_type;
-
-	auto CLInterpType = cl_interp_type.GetInt();
-
-	if ( GetPredictable() || IsClientCreated() )
-	{
-		switch ( CLInterpType )
-		{
-			case CInterpolationType::LINEAR:
-			{
-				nAmountOfTicks = 1;
-				break;
-			}
-			case CInterpolationType::HERMITE:
-			{
-				nAmountOfTicks = 2;
-				break;
-			}
-			default:
-			{
-				Error( "CBaseEntity::BaseInterpolatePart1: Unsupported interpolation %i\n", CLInterpType );
-				break;
-			}
-		}
-
-		// m_InterpolatedVariableList.SetInterpolationType( CLInterpType );
-		// Ignore time here, we don't need it.
-		m_InterpolatedVariableList.Interpolate( nAmountOfTicks, flInterpolationAmountFrac );
-	}
-	else
-	{
-		// m_InterpolatedVariableList.SetInterpolationType( CLInterpType );
-		m_InterpolatedVariableList.Interpolate( gpGlobals->predicted_snapshot_tickcount, nAmountOfTicks, flInterpolationAmountFrac );
-	}
-
-	bNoMoreChanges = 0;
+	bNoMoreChanges = Interp_Interpolate( GetVarMapping(), currentTime );
+	if ( cl_interp_all.GetInt() || (m_EntClientFlags & ENTCLIENTFLAG_ALWAYS_INTERPOLATE) )
+		bNoMoreChanges = 0;
 
 	return INTERPOLATE_CONTINUE;
 }
@@ -2755,7 +3021,7 @@ void C_BaseEntity::BaseInterpolatePart2( Vector &oldOrigin, QAngle &oldAngles, V
 // Purpose: Default interpolation for entities
 // Output : true means entity should be drawn, false means probably not
 //-----------------------------------------------------------------------------
-bool C_BaseEntity::Interpolate( size_t nAmountOfTicks, float flInterpolationAmountFrac )
+bool C_BaseEntity::Interpolate( float currentTime )
 {
 	VPROF( "C_BaseEntity::Interpolate" );
 
@@ -2764,7 +3030,7 @@ bool C_BaseEntity::Interpolate( size_t nAmountOfTicks, float flInterpolationAmou
 	Vector oldVel;
 
 	int bNoMoreChanges;
-	int retVal = BaseInterpolatePart1( nAmountOfTicks, flInterpolationAmountFrac, oldOrigin, oldAngles, oldVel, bNoMoreChanges );
+	int retVal = BaseInterpolatePart1( currentTime, oldOrigin, oldAngles, oldVel, bNoMoreChanges );
 
 	// If all the Interpolate() calls returned that their values aren't going to
 	// change anymore, then get us out of the interpolation list.
@@ -2926,81 +3192,56 @@ void C_BaseEntity::ProcessTeleportList()
 }
 
 
-void C_BaseEntity::DebugCheckInterpolatedVar()
+void C_BaseEntity::CheckInterpolatedVarParanoidMeasurement()
 {
-	static ConVar cl_interp_debug_entity("cl_interp_debug_entity", "-1");
-
-	auto pEntity = cl_entitylist->GetBaseEntity( cl_interp_debug_entity.GetInt() );
-
-	if ( !pEntity )
+	// What we're doing here is to check all the entities that were not in the interpolation
+	// list and make sure that there's no entity that should be in the list that isn't.
+	
+#ifdef INTERPOLATEDVAR_PARANOID_MEASUREMENT
+	int iHighest = ClientEntityList().GetHighestEntityIndex();
+	for ( int i=0; i <= iHighest; i++ )
 	{
-		return;
-	}
-
-	if ( pEntity->entindex() != cl_interp_debug_entity.GetInt() )
-	{
-		return;
-	}
-
-	static int iLastFrame = 0;
-
-	// Don't re-render.
-	if ( iLastFrame == gpGlobals->framecount )
-	{
-		return;
-	}
-
-	iLastFrame = gpGlobals->framecount;
-
-	char buffer[512];
-	int pos = 0;
-
-	V_sprintf_safe( buffer,
-					"amount: %li, tick: %li, frac: %f",
-					pEntity->m_iv_nSimulatedTickCount.GetLastReferencedResult().nAmountOfTicks,
-					pEntity->m_iv_nSimulatedTickCount.GetLastKnownSnapshotTickCount(),
-					pEntity->m_iv_nSimulatedTickCount.GetLastReferencedResult().frac );
-
-	NDebugOverlay::EntityTextAtPosition( pEntity->GetAbsOrigin(), pos, buffer, gpGlobals->frametime );
-
-	for ( auto&& variable : pEntity->m_InterpolatedVariableList.variables )
-	{
-		if ( !variable->IsEnabled() )
-		{
+		C_BaseEntity *pEnt = ClientEntityList().GetBaseEntity( i );
+		if ( !pEnt || pEnt->m_InterpolationListEntry != 0xFFFF || !pEnt->ShouldInterpolate() )
 			continue;
+		
+		// Player angles always generates this error when the console is up.
+		if ( pEnt->entindex() == 1 && engine->Con_IsVisible() )
+			continue;
+			
+		// View models tend to screw up this test unnecesarily because they modify origin,
+		// angles, and 
+		if ( dynamic_cast<C_BaseViewModel*>( pEnt ) )
+			continue;
+
+		g_bRestoreInterpolatedVarValues = true;
+		g_nInterpolatedVarsChanged = 0;
+		pEnt->Interpolate( gpGlobals->curtime );
+		g_bRestoreInterpolatedVarValues = false;
+		
+		if ( g_nInterpolatedVarsChanged > 0 )
+		{
+			static int iWarningCount = 0;
+			Warning( "(%d): An entity (%d) should have been in g_InterpolationList.\n", iWarningCount++, pEnt->entindex() );
+			break;
 		}
-
-		pos++;
-
-		V_sprintf_safe( buffer,
-						"%s(%li) => %s",
-						variable->DebugName().c_str(),
-						variable->CurrentHistorySize(),
-						variable->DebugValue().c_str() );
-
-		NDebugOverlay::EntityTextAtPosition( pEntity->GetAbsOrigin(), pos, buffer, gpGlobals->frametime );
 	}
+#endif
 }
 
 void C_BaseEntity::ProcessInterpolatedList()
 {
-	auto nBaseInterpAmountInTicks	= GetClientInterpolationAmountInTicks();
-	float flInterpolationAmountFrac = gpGlobals->interpolation_amount_frac;
+	CheckInterpolatedVarParanoidMeasurement();
 
-	// TODO_ENHANCED: Wonder if this can be parallelized.
 	// Interpolate the minimal set of entities that need it.
 	int iNext;
-	for ( int iCur = g_InterpolationList.Head(); iCur != g_InterpolationList.InvalidIndex(); iCur = iNext )
+	for ( int iCur=g_InterpolationList.Head(); iCur != g_InterpolationList.InvalidIndex(); iCur=iNext )
 	{
-		iNext			   = g_InterpolationList.Next( iCur );
-		C_BaseEntity* pCur = g_InterpolationList[iCur];
-
-		pCur->m_bIsProcessingFrameInterpolation = true;
-		pCur->m_bReadyToDraw = pCur->Interpolate( nBaseInterpAmountInTicks, flInterpolationAmountFrac );
-		pCur->m_bIsProcessingFrameInterpolation = false;
+		iNext = g_InterpolationList.Next( iCur );
+		C_BaseEntity *pCur = g_InterpolationList[iCur];
+		
+		pCur->m_bReadyToDraw = pCur->Interpolate( gpGlobals->curtime );
 	}
-
-	DebugCheckInterpolatedVar();
 }
 
 //-----------------------------------------------------------------------------
@@ -5448,18 +5689,17 @@ static void PrintEntityDebugInfo( const CCommand &args )
 	Vector maxs = pEntity->CollisionProp()->OBBMaxs();
 	ConMsg( "OBB Mins: %.2f, %.2f, %.2f\n", mins.x, mins.y, mins.z );
 	ConMsg( "OBB Maxs: %.2f, %.2f, %.2f\n", maxs.x, maxs.y, maxs.z );
-	ConMsg( "Tick: %li\n", pEntity->m_iv_nSimulatedTickCount.GetLastKnownValue() );
 
 	// Print parent chain
 	C_BaseEntity *pParent = pEntity->GetMoveParent();
 	int parentLevel = 0;
 	while ( pParent )
 	{
-		ConMsg( "Parent[%d]: %s (%s) Pos: %.2f, %.2f, %.2f Tick: %li\n",
+		ConMsg( "Parent[%d]: %s (%s) Pos: %.2f, %.2f, %.2f\n",
 				parentLevel,
 				pParent->GetDebugName(),
 				pParent->GetClassname(),
-				pParent->GetAbsOrigin().x, pParent->GetAbsOrigin().y, pParent->GetAbsOrigin().z, pEntity->m_iv_nSimulatedTickCount.GetLastKnownValue() );
+				pParent->GetAbsOrigin().x, pParent->GetAbsOrigin().y, pParent->GetAbsOrigin().z );
 		pParent = pParent->GetMoveParent();
 		parentLevel++;
 	}
@@ -5725,7 +5965,7 @@ void C_BaseEntity::ResetLatched()
 	if ( IsClientCreated() )
 		return;
 
-	m_InterpolatedVariableList.Reset();
+	Interp_Reset( GetVarMapping() );
 }
 
 //-----------------------------------------------------------------------------
@@ -5858,45 +6098,15 @@ BEGIN_DATADESC_NO_BASE( C_BaseEntity )
 	// read it in, because we can only set it after the team entity has been read in,
 	// which may or may not actually occur before the entity is parsed.
 	// Therefore, we set the TeamNum from the InitialTeamNum in Activate
-	DEFINE_INPUTFUNC( FIELD_INTEGER, "SetTeam", InputSetTeam ),
 
-	DEFINE_INPUTFUNC( FIELD_VOID, "Kill", InputKill ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "KillHierarchy", InputKillHierarchy ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "Use", InputUse ),
-	DEFINE_INPUTFUNC( FIELD_INTEGER, "Alpha", InputAlpha ),
-	DEFINE_INPUTFUNC( FIELD_BOOLEAN, "AlternativeSorting", InputAlternativeSorting ),
-	DEFINE_INPUTFUNC( FIELD_COLOR32, "Color", InputColor ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetParent", InputSetParent ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetParentAttachment", InputSetParentAttachment ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetParentAttachmentMaintainOffset", InputSetParentAttachmentMaintainOffset ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "ClearParent", InputClearParent ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "SetDamageFilter", InputSetDamageFilter ),
 
-	DEFINE_INPUTFUNC( FIELD_VOID, "EnableDamageForces", InputEnableDamageForces ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "DisableDamageForces", InputDisableDamageForces ),
 
-	DEFINE_INPUTFUNC( FIELD_STRING, "DispatchEffect", InputDispatchEffect ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "DispatchResponse", InputDispatchResponse ),
 
 	// Entity I/O methods to alter context
-	DEFINE_INPUTFUNC( FIELD_STRING, "AddContext", InputAddContext ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "RemoveContext", InputRemoveContext ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "ClearContext", InputClearContext ),
 
-	DEFINE_INPUTFUNC( FIELD_VOID, "DisableShadow", InputDisableShadow ),
-	DEFINE_INPUTFUNC( FIELD_VOID, "EnableShadow", InputEnableShadow ),
 
-	DEFINE_INPUTFUNC( FIELD_STRING, "AddOutput", InputAddOutput ),
 
-	DEFINE_INPUTFUNC( FIELD_STRING, "FireUser1", InputFireUser1 ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "FireUser2", InputFireUser2 ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "FireUser3", InputFireUser3 ),
-	DEFINE_INPUTFUNC( FIELD_STRING, "FireUser4", InputFireUser4 ),
 
-	DEFINE_OUTPUT( m_OnUser1, "OnUser1" ),
-	DEFINE_OUTPUT( m_OnUser2, "OnUser2" ),
-	DEFINE_OUTPUT( m_OnUser3, "OnUser3" ),
-	DEFINE_OUTPUT( m_OnUser4, "OnUser4" ),
 
 	DEFINE_FIELD( m_hEffectEntity, FIELD_EHANDLE ),
 
@@ -6243,18 +6453,74 @@ bool C_BaseEntity::ValidateEntityAttachedToPlayer( bool &bShouldRetry )
 }
 #endif // TF_CLIENT_DLL
 
-void C_BaseEntity::AddVar( IInterpolatedVar* var )
+void C_BaseEntity::AddVar( void *data, IInterpolatedVar *watcher, int type, bool bSetup )
 {
-	// TODO_ENHANCED: this needs proper support, technically we need to send to the server which variables are
-	// interpolated with hermite or not.
-	extern ConVar cl_interp_type;
-	var->SetInterpolationType( cl_interp_type.GetInt() );
-	m_InterpolatedVariableList.AddVar( var );
+	// Only add it if it hasn't been added yet.
+	bool bAddIt = true;
+	for ( int i=0; i < m_VarMap.m_Entries.Count(); i++ )
+	{
+		if ( m_VarMap.m_Entries[i].watcher == watcher )
+		{
+			if ( (type & EXCLUDE_AUTO_INTERPOLATE) != (watcher->GetType() & EXCLUDE_AUTO_INTERPOLATE) )
+			{
+				// Its interpolation mode changed, so get rid of it and re-add it.
+				RemoveVar( m_VarMap.m_Entries[i].data, true );
+			}
+			else
+			{
+				// They're adding something that's already there. No need to re-add it.
+				bAddIt = false;
+			}
+			
+			break;	
+		}
+	}
+	
+	if ( bAddIt )
+	{
+		// watchers must have a debug name set
+		Assert( watcher->GetDebugName() != NULL );
+
+		VarMapEntry_t map;
+		map.data = data;
+		map.watcher = watcher;
+		map.type = type;
+		map.m_bNeedsToInterpolate = true;
+		if ( type & EXCLUDE_AUTO_INTERPOLATE )
+		{
+			m_VarMap.m_Entries.AddToTail( map );
+		}
+		else
+		{
+			m_VarMap.m_Entries.AddToHead( map );
+			++m_VarMap.m_nInterpolatedEntries;
+		}
+	}
+
+	if ( bSetup )
+	{
+		watcher->Setup( data, type );
+		watcher->SetInterpolationAmount( GetInterpolationAmount( watcher->GetType() ) );
+	}
 }
 
-void C_BaseEntity::RemoveVar( IInterpolatedVar* var )
+void C_BaseEntity::RemoveVar( void *data, bool bAssert )
 {
-	m_InterpolatedVariableList.RemoveVar( var );
+	for ( int i=0; i < m_VarMap.m_Entries.Count(); i++ )
+	{
+		if ( m_VarMap.m_Entries[i].data == data )
+		{
+			if ( !( m_VarMap.m_Entries[i].type & EXCLUDE_AUTO_INTERPOLATE ) )
+				--m_VarMap.m_nInterpolatedEntries;
+
+			m_VarMap.m_Entries.Remove( i );
+			return;
+		}
+	}
+	if ( bAssert )
+	{
+		Assert( !"RemoveVar" );
+	}
 }
 
 void C_BaseEntity::DontRecordInTools()
@@ -6321,12 +6587,6 @@ static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &ent
 	// I'm teleporting myself
 	if ( pSourceEntity == pTeleport )
 	{
-		if ( pTeleport->IsPlayer() )
-		{
-			CBasePlayer *pPlayer = (CBasePlayer *)pTeleport;
-			pPlayer->m_bTeleportedThisTick = true;
-		}
-
 		if ( newAngles )
 		{
 			auto angles = *newAngles;
@@ -6336,17 +6596,6 @@ static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &ent
             pTeleport->SetLocalAngles( angles );
             pTeleport->SetNetworkAngles( angles );
 
-			if ( pTeleport->IsPlayer() )
-			{
-				CBasePlayer *pPlayer = (CBasePlayer *)pTeleport;
-
-				pPlayer->m_angTeleportAngle = angles;
-
-				if ( prediction->IsFirstTimePredicted() )
-				{
-					engine->SetViewAngles( angles );
-				}
-			}
 		}
 
 		if ( newVelocity )

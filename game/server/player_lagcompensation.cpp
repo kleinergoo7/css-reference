@@ -1,1380 +1,833 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
 //
-// Purpose:
+// Purpose: 
 //
 // $NoKeywords: $
 //=============================================================================//
 
 #include "cbase.h"
-#include "entitylist.h"
-#include "icvar.h"
-#include "player.h"
-#include "shareddefs.h"
-#include "studio.h"
 #include "usercmd.h"
 #include "igamesystem.h"
 #include "ilagcompensationmanager.h"
 #include "inetchannelinfo.h"
-#include "util.h"
 #include "utllinkedlist.h"
 #include "BaseAnimatingOverlay.h"
-#ifdef CSTRIKE_DLL
-#include "cs_player.h"
-#endif
-
-#include "lerp_functions.h"
-#include "interpolatedvar.h"
-
 #include "tier0/vprof.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar sv_unlag( "sv_unlag", "1", 0, "Enables entity lag compensation" );
-// Enable by default to avoid some bugs.
-ConVar sv_lagflushbonecache( "sv_lagflushbonecache", "1", 0, "Flushes entity bone cache on lag compensation" );
-ConVar sv_unlag_teleport_check("sv_unlag_teleport_check", "1", 0, "Should lag compensation work even if a player teleported or not ?");
-constexpr auto MAX_UNLAG_TICKS = 128; // 1 second almost
+#define LC_NONE				0
+#define LC_ALIVE			(1<<0)
+
+#define LC_ORIGIN_CHANGED	(1<<8)
+#define LC_ANGLES_CHANGED	(1<<9)
+#define LC_SIZE_CHANGED		(1<<10)
+#define LC_ANIMATION_CHANGED (1<<11)
+
+static ConVar sv_lagcompensation_teleport_dist( "sv_lagcompensation_teleport_dist", "64", FCVAR_DEVELOPMENTONLY | FCVAR_CHEAT, "How far a player got moved by game code before we can't lag compensate their position back" );
+#define LAG_COMPENSATION_EPS_SQR ( 0.1f * 0.1f )
+// Allow 4 units of error ( about 1 / 8 bbox width )
+#define LAG_COMPENSATION_ERROR_EPS_SQR ( 4.0f * 4.0f )
+
+ConVar sv_unlag( "sv_unlag", "1", FCVAR_DEVELOPMENTONLY, "Enables player lag compensation" );
+ConVar sv_maxunlag( "sv_maxunlag", "1.0", FCVAR_DEVELOPMENTONLY, "Maximum lag compensation in seconds", true, 0.0f, true, 1.0f );
+ConVar sv_lagflushbonecache( "sv_lagflushbonecache", "1", FCVAR_DEVELOPMENTONLY, "Flushes entity bone cache on lag compensation" );
+ConVar sv_showlagcompensation( "sv_showlagcompensation", "0", FCVAR_CHEAT, "Show lag compensated hitboxes whenever a player is lag compensated." );
+
+ConVar sv_unlag_fixstuck( "sv_unlag_fixstuck", "0", FCVAR_DEVELOPMENTONLY, "Disallow backtracking a player for lag compensation if it will cause them to become stuck" );
 
 //-----------------------------------------------------------------------------
-// Purpose:
+// Purpose: 
 //-----------------------------------------------------------------------------
+#define MAX_LAYER_RECORDS (CBaseAnimatingOverlay::MAX_OVERLAYS)
 
 struct LayerRecord
 {
-	int m_nSequence;
-	float m_flCycle;
-	float m_flPrevCycle;
-	float m_flWeight;
-	int m_nOrder;
-	int m_fFlags;
-	float m_flLayerAnimtime;
-	float m_flLayerFadeOuttime;
+	int m_sequence;
+	float m_cycle;
+	float m_weight;
+	int m_order;
+
+	LayerRecord()
+	{
+		m_sequence = 0;
+		m_cycle = 0;
+		m_weight = 0;
+		m_order = 0;
+	}
+
+	LayerRecord( const LayerRecord& src )
+	{
+		m_sequence = src.m_sequence;
+		m_cycle = src.m_cycle;
+		m_weight = src.m_weight;
+		m_order = src.m_order;
+	}
 };
-
-struct BaseLagTrack
-{
-	inline void AddVar( IInterpolatedVar* var )
-	{
-		m_InterpolatedVarList.AddVar( var );
-	}
-
-	inline void RemoveVar( IInterpolatedVar* var )
-	{
-		m_InterpolatedVarList.RemoveVar( var );
-	}
-
-	inline void Push( const CIVLatchType& LatchType, uint64 nTickBase )
-	{
-		for ( auto&& variable : m_InterpolatedVarList.variables )
-		{
-			if ( variable->LatchType() == LatchType )
-			{
-				variable->PushWithTickBase( nTickBase );
-			}
-		}
-	}
-
-	inline void SaveLastKnownValue( const CIVLatchType& LatchType )
-	{
-		for ( auto&& variable : m_InterpolatedVarList.variables )
-		{
-			if ( variable->LatchType() == LatchType )
-			{
-				variable->SaveLastKnownValue();
-			}
-		}
-	}
-
-	inline void RestoreToLastKnownValue()
-	{
-		for ( auto&& variable : m_InterpolatedVarList.variables )
-		{
-			variable->RestoreToLastKnownValue();
-		}
-	}
-
-	inline void ClearHistory()
-	{
-		m_InterpolatedVarList.ClearHistory();
-	}
-
-	inline void ClearHistory( const CIVLatchType& LatchType )
-	{
-		for ( auto&& variable : m_InterpolatedVarList.variables )
-		{
-			if ( variable->LatchType() == LatchType )
-			{
-				variable->ClearHistory();
-			}
-		}
-	}
-
-	CInterpolatedVarList m_InterpolatedVarList;
-};
-
-#define INTERPOLATED_VARIABLE_LIST_BASE                                                                                \
-	INTERPOLATED_VAR( uint64, nSimulatedTickCount, CIVLatchType::SIMULATION )                                          \
-	INTERPOLATED_VAR( uint64, nAnimatedTickCount, CIVLatchType::ANIMATION )                                            \
-	INTERPOLATED_VAR( Vector, vecLocalOrigin, CIVLatchType::SIMULATION )                                               \
-	INTERPOLATED_VAR( QAngle, angLocalAngles, CIVLatchType::SIMULATION )                                               \
-	INTERPOLATED_VAR( Vector, vecMinsPreScaled, CIVLatchType::SIMULATION )                                             \
-	INTERPOLATED_VAR( Vector, vecMaxsPreScaled, CIVLatchType::SIMULATION )                                             \
-	INTERPOLATED_VAR( int, nSequence, CIVLatchType::ANIMATION )                                                        \
-	INTERPOLATED_VAR( float, flCycle, CIVLatchType::ANIMATION )                                                        \
-	INTERPOLATED_VAR_ARRAY( float, flPoseParameter, MAXSTUDIOPOSEPARAM, CIVLatchType::ANIMATION )                      \
-	INTERPOLATED_VAR_ARRAY( float, flEncodedController, MAXSTUDIOBONECTRLS, CIVLatchType::ANIMATION )                  \
-	INTERPOLATED_VAR_ARRAY( LayerRecord, LayerRecords, MAX_LAYER_RECORDS, CIVLatchType::ANIMATION )
-
-#if defined( CSTRIKE_DLL )
-#define INTERPOLATED_VARIABLE_LIST                                                                                     \
-	INTERPOLATED_VARIABLE_LIST_BASE                                                                                    \
-	INTERPOLATED_VAR( QAngle, angRenderAngles, CIVLatchType::SIMULATION )
-#else
-#endif
 
 struct LagRecord
 {
-#define INTERPOLATED_VAR( type, name, ltype )			  type m_##name;
-#define INTERPOLATED_VAR_ARRAY( type, name, size, ltype ) type m_##name[size];
+public:
+	LagRecord()
+	{
+		m_fFlags = 0;
+		m_vecOrigin.Init();
+		m_vecAngles.Init();
+		m_vecMinsPreScaled.Init();
+		m_vecMaxsPreScaled.Init();
+		m_flSimulationTime = -1;
+		m_masterSequence = 0;
+		m_masterCycle = 0;
+	}
 
-	INTERPOLATED_VARIABLE_LIST
+	LagRecord( const LagRecord& src )
+	{
+		m_fFlags = src.m_fFlags;
+		m_vecOrigin = src.m_vecOrigin;
+		m_vecAngles = src.m_vecAngles;
+		m_vecMinsPreScaled = src.m_vecMinsPreScaled;
+		m_vecMaxsPreScaled = src.m_vecMaxsPreScaled;
+		m_flSimulationTime = src.m_flSimulationTime;
+		for( int layerIndex = 0; layerIndex < MAX_LAYER_RECORDS; ++layerIndex )
+		{
+			m_layerRecords[layerIndex] = src.m_layerRecords[layerIndex];
+		}
+		m_masterSequence = src.m_masterSequence;
+		m_masterCycle = src.m_masterCycle;
+	}
 
-#undef INTERPOLATED_VAR
-#undef INTERPOLATED_VAR_ARRAY
+	// Did player die this frame
+	int						m_fFlags;
+
+	// Player position, orientation and bbox
+	Vector					m_vecOrigin;
+	QAngle					m_vecAngles;
+	Vector					m_vecMinsPreScaled;
+	Vector					m_vecMaxsPreScaled;
+
+	float					m_flSimulationTime;	
+	
+	// Player animation details, so we can get the legs in the right spot.
+	LayerRecord				m_layerRecords[MAX_LAYER_RECORDS];
+	int						m_masterSequence;
+	float					m_masterCycle;
 };
 
-struct LagTrack : public BaseLagTrack
-{
-	LagRecord m_RecordReferenced;
-
-#define INTERPOLATED_VAR( type, name, ltype )                                                                          \
-	CInterpolatedVar< type, MAX_UNLAG_TICKS > m_iv_##name { "LagTrack::m_iv_" #name,                                   \
-															&m_RecordReferenced.m_##name,                              \
-															ltype };
-#define INTERPOLATED_VAR_ARRAY( type, name, size, ltype )                                                              \
-	CInterpolatedVarArray< type, size, MAX_UNLAG_TICKS > m_iv_##name { "LagTrack::m_iv_" #name,                        \
-																	   m_RecordReferenced.m_##name,                    \
-																	   ltype };
-
-	INTERPOLATED_VARIABLE_LIST
-
-#undef INTERPOLATED_VAR
-#undef INTERPOLATED_VAR_ARRAY
-
-	LagTrack()
-	{
-#define INTERPOLATED_VAR( type, name, ltype ) AddVar( &m_iv_##name );
-#define INTERPOLATED_VAR_ARRAY( type, name, size, ltype )                                                              \
-	for ( size_t i = 0; i < size; i++ )                                                                                \
-	{                                                                                                                  \
-		AddVar( &m_iv_##name[i] );                                                                                     \
-	}
-
-		INTERPOLATED_VARIABLE_LIST
-
-#undef INTERPOLATED_VAR
-#undef INTERPOLATED_VAR_ARRAY
-	}
-
-	void ResetLastKnownValue()
-	{
-#define INTERPOLATED_VAR( type, name, ltype ) m_iv_##name.GetLastKnownValue() = {};
-#define INTERPOLATED_VAR_ARRAY( type, name, size, ltype )                                                              \
-	for ( size_t i = 0; i < size; i++ )                                                                                \
-	{                                                                                                                  \
-		m_iv_##name[i].GetLastKnownValue() = {};                                                                       \
-	}
-
-		INTERPOLATED_VARIABLE_LIST
-
-#undef INTERPOLATED_VAR
-#undef INTERPOLATED_VAR_ARRAY
-	}
-
-	void SetInterpolationType( const CInterpolationType& InterpolationType )
-	{
-#define INTERPOLATED_VAR( type, name, ltype ) m_iv_##name.SetInterpolationType( InterpolationType );
-#define INTERPOLATED_VAR_ARRAY( type, name, size, ltype )                                                              \
-	for ( size_t i = 0; i < size; i++ )                                                                                \
-	{                                                                                                                  \
-		m_iv_##name[i].SetInterpolationType( InterpolationType );                                                      \
-	}
-
-		INTERPOLATED_VARIABLE_LIST
-
-#undef INTERPOLATED_VAR
-#undef INTERPOLATED_VAR_ARRAY
-	}
-};
 
 //
-// Try to take the entity from his current origin to vWantedPos.
-// If it can't get there, leave the entity where he is.
-//
+// Try to take the player from his current origin to vWantedPos.
+// If it can't get there, leave the player where he is.
+// 
 
-ConVar sv_unlag_debug( "sv_unlag_debug", "0" );
+ConVar sv_unlag_debug( "sv_unlag_debug", "0", FCVAR_GAMEDLL | FCVAR_DEVELOPMENTONLY );
 
-ConVar sv_unlag_debug_entity( "sv_unlag_debug_entity", "-1" );
-
-inline LayerRecord LoopingLerp( float flPercent, LayerRecord& from, LayerRecord& to )
+float g_flFractionScale = 0.95;
+static void RestorePlayerTo( CBasePlayer *pPlayer, const Vector &vWantedPos )
 {
-	LayerRecord output;
-
-	output.m_nSequence			= to.m_nSequence;
-	output.m_nOrder				= to.m_nOrder;
-	output.m_fFlags				= to.m_fFlags;
-	output.m_flLayerAnimtime	= to.m_flLayerAnimtime;
-	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
-	output.m_flCycle			= LoopingLerp( flPercent, from.m_flCycle, to.m_flCycle );
-
-	// If sequences changes, we need to set them directly in order to avoid artifacts at the expense of not being
-	// exactly all the time smooth, and it is okay.
-	if ( from.m_nSequence == to.m_nSequence )
+	// Try to move to the wanted position from our current position.
+	trace_t tr;
+	VPROF_BUDGET( "RestorePlayerTo", "CLagCompensationManager" );
+	UTIL_TraceEntity( pPlayer, vWantedPos, vWantedPos, MASK_PLAYERSOLID, pPlayer, COLLISION_GROUP_PLAYER_MOVEMENT, &tr );
+	if ( tr.startsolid || tr.allsolid )
 	{
-		output.m_flWeight	 = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
-		output.m_flPrevCycle = from.m_flPrevCycle;
+		if ( sv_unlag_debug.GetBool() )
+		{
+			DevMsg( "RestorePlayerTo() could not restore player position for client \"%s\" ( %.1f %.1f %.1f )\n",
+					pPlayer->GetPlayerName(), vWantedPos.x, vWantedPos.y, vWantedPos.z );
+		}
+
+		UTIL_TraceEntity( pPlayer, pPlayer->GetLocalOrigin(), vWantedPos, MASK_PLAYERSOLID, pPlayer, COLLISION_GROUP_PLAYER_MOVEMENT, &tr );
+		if ( tr.startsolid || tr.allsolid )
+		{
+			// In this case, the guy got stuck back wherever we lag compensated him to. Nasty.
+
+			if ( sv_unlag_debug.GetBool() )
+				DevMsg( " restore failed entirely\n" );
+		}
+		else
+		{
+			// We can get to a valid place, but not all the way back to where we were.
+			Vector vPos;
+			VectorLerp( pPlayer->GetLocalOrigin(), vWantedPos, tr.fraction * g_flFractionScale, vPos );
+			UTIL_SetOrigin( pPlayer, vPos, true );
+
+			if ( sv_unlag_debug.GetBool() )
+				DevMsg( " restore got most of the way\n" );
+		}
 	}
 	else
 	{
-		output.m_flWeight	 = to.m_flWeight;
-		output.m_flPrevCycle = to.m_flPrevCycle;
+		// Cool, the player can go back to whence he came.
+		UTIL_SetOrigin( pPlayer, tr.endpos, true );
 	}
-
-	return output;
 }
 
-inline LayerRecord Lerp( float flPercent, LayerRecord& from, LayerRecord& to )
-{
-	return LoopingLerp( flPercent, from, to );
-}
-
-inline LayerRecord LoopingLerp_Hermite( float flPercent,
-										const LayerRecord& prev,
-										const LayerRecord& from,
-										const LayerRecord& to )
-{
-	LayerRecord output;
-
-	output.m_nSequence			= to.m_nSequence;
-	output.m_nOrder				= to.m_nOrder;
-	output.m_fFlags				= to.m_fFlags;
-	output.m_flLayerAnimtime	= to.m_flLayerAnimtime;
-	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
-	output.m_flCycle			= LoopingLerp_Hermite( flPercent, prev.m_flCycle, from.m_flCycle, to.m_flCycle );
-
-	// If sequences changes, we need to set them directly in order to avoid artifacts at the expense of not being
-	// exactly all the time smooth, and it is okay.
-	if ( from.m_nSequence == to.m_nSequence )
-	{
-		output.m_flWeight	 = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
-		output.m_flPrevCycle = from.m_flPrevCycle;
-	}
-	else
-	{
-		output.m_flWeight	 = to.m_flWeight;
-		output.m_flPrevCycle = to.m_flPrevCycle;
-	}
-
-	return output;
-}
-
-inline LayerRecord Lerp_Hermite( float flPercent,
-								 const LayerRecord& prev,
-								 const LayerRecord& from,
-								 const LayerRecord& to )
-{
-	return LoopingLerp_Hermite( flPercent, prev, from, to );
-}
-
-inline void Lerp_Clamp( LayerRecord& val )
-{
-	Lerp_Clamp( val.m_nSequence );
-	Lerp_Clamp( val.m_flCycle );
-	Lerp_Clamp( val.m_flPrevCycle );
-	Lerp_Clamp( val.m_flWeight );
-	Lerp_Clamp( val.m_nOrder );
-	Lerp_Clamp( val.m_flLayerAnimtime );
-	Lerp_Clamp( val.m_flLayerFadeOuttime );
-}
-
-inline bool operator==( LayerRecord& lr1, LayerRecord& lr2 )
-{
-	return false;
-}
-
-std::string std::to_string( LayerRecord& obj )
-{
-	return "cycle: " + std::to_string( obj.m_flCycle ) + ", sequence: " + std::to_string( obj.m_nSequence )
-		   + ", weight: " + std::to_string( obj.m_flWeight ) + ", flags: " + std::to_string( obj.m_fFlags )
-		   + ", order: " + std::to_string( obj.m_nOrder );
-}
 
 //-----------------------------------------------------------------------------
-// Purpose:
+// Purpose: 
 //-----------------------------------------------------------------------------
-class CLagCompensationManager : public CAutoGameSystemPerFrame,
-								public ILagCompensationManager
+class CLagCompensationManager : public CAutoGameSystemPerFrame, public ILagCompensationManager
 {
-  public:
-	CLagCompensationManager( const char* name )
+public:
+	CLagCompensationManager( char const *name ) : CAutoGameSystemPerFrame( name ), m_flTeleportDistanceSqr( 64 *64 )
 	{
-		ClearHistory();
 	}
 
 	// IServerSystem stuff
-	void Shutdown() override
+	virtual void Shutdown()
 	{
 		ClearHistory();
 	}
 
-	void LevelShutdownPostEntity() override
+	virtual void LevelShutdownPostEntity()
 	{
 		ClearHistory();
 	}
+
+	// called after entities think
+	virtual void FrameUpdatePostEntityThink();
 
 	// ILagCompensationManager stuff
 
 	// Called during player movement to set up/restore after lag compensation
-	void StartLagCompensation( CBasePlayer* player, CUserCmd* cmd ) override;
-	void FinishLagCompensation( CBasePlayer* player ) override;
-	// Some entities gets simulated at different times. For example players can run multiples commands per second.
-	template < bool bPush >
-	void TrackEntity( CBaseEntity* pEntity );
-	void BacktrackEntity( CBaseEntity* pEntity, int loopIndex, CUserCmd* cmd );
-	void BacktrackSimulationData( CBaseEntity* pEntity, int loopIndex, CUserCmd* cmd, bool& bNeedsRestore );
-	void BacktrackAnimationData( CBaseEntity* pEntity, int loopIndex, CUserCmd* cmd, bool& bNeedsRestore );
-	void SpewBacktrackData( const std::string& pszContext,
-							CBaseEntity* pEntity,
-							float flInterpolationAmountFrac,
-							size_t nAmountOfTicks,
-							uint64 nClientInterpolatedTickCount,
-							uint64 nServerInterpolatedTickCount,
-							uint64 nClientStartTickCount,
-							uint64 nClientEndTickCount,
-							uint64 nServerStartTickCount,
-							uint64 nServerEndTickCount );
+	void			StartLagCompensation( CBasePlayer *player, CUserCmd *cmd );
+	void			FinishLagCompensation( CBasePlayer *player );
+
+private:
+	void			BacktrackPlayer( CBasePlayer *player, float flTargetTime );
 
 	void ClearHistory()
 	{
-		for ( int i = 0; i < MAX_EDICTS; i++ )
-		{
-			m_EntityTrack[i].ClearHistory();
-			m_EntityTrack[i].ResetLastKnownValue();
-		}
+		for ( int i=0; i<MAX_PLAYERS; i++ )
+			m_PlayerTrack[i].Purge();
 	}
 
-	void TrackEntities( void )
-	{
-		if ( !sv_unlag.GetBool() )
-		{
-			return;
-		}
-
-		for ( auto pEntity : g_pFastEntityLookUp->m_vecEntities )
-		{
-			// TODO_ENHANCED: track players only for now.
-			if ( !pEntity->IsPlayer() )
-			{
-				continue;
-			}
-
-			TrackEntity< true >( pEntity );
-		}
-	}
-
-	void PreClientUpdate() override
-	{
-		TrackEntities();
-	}
-
-	void ClearHistoryForEntity( CBaseEntity* entity ) override
-	{
-		m_EntityTrack[entity->entindex()].ClearHistory();
-	}
-
-	// keep a list of lag records for each entities
-	LagTrack m_EntityTrack[MAX_EDICTS];
+	// keep a list of lag records for each player
+	CUtlFixedLinkedList< LagRecord >	m_PlayerTrack[ MAX_PLAYERS ];
 
 	// Scratchpad for determining what needs to be restored
-	CBitVec< MAX_EDICTS > m_RestoreEntity;
-	bool m_bNeedToRestore;
-	CBasePlayer* m_LagPlayer;
+	CBitVec<MAX_PLAYERS>	m_RestorePlayer;
+	bool					m_bNeedToRestore;
+	
+	LagRecord				m_RestoreData[ MAX_PLAYERS ];	// player data before we moved him back
+	LagRecord				m_ChangeData[ MAX_PLAYERS ];	// player data where we moved him back
+
+	CBasePlayer				*m_pCurrentPlayer;	// The player we are doing lag compensation for
+
+	float					m_flTeleportDistanceSqr;
 };
 
 static CLagCompensationManager g_LagCompensationManager( "CLagCompensationManager" );
-ILagCompensationManager* lagcompensation = &g_LagCompensationManager;
+ILagCompensationManager *lagcompensation = &g_LagCompensationManager;
+
 
 //-----------------------------------------------------------------------------
 // Purpose: Called once per frame after all entities have had a chance to think
 //-----------------------------------------------------------------------------
-template < bool bPush >
-void CLagCompensationManager::TrackEntity( CBaseEntity* pEntity )
+void CLagCompensationManager::FrameUpdatePostEntityThink()
 {
-	VPROF_BUDGET( "TrackEntity", "CLagCompensationManager" );
-
-	auto index = pEntity->entindex();
-
-	auto pLagTrack = &m_EntityTrack[index];
-	auto pRecord   = &pLagTrack->m_RecordReferenced;
-
-	auto pPlayer = dynamic_cast< CBasePlayer* >( pEntity );
-
-	// If we teleported, clear once
-	if ( pPlayer->m_bTeleportedThisTick && sv_unlag_teleport_check.GetBool() )
+	if ( (gpGlobals->maxClients <= 1) || !sv_unlag.GetBool() )
 	{
-		pLagTrack->ClearHistory();
+		ClearHistory();
+		return;
+	}
+	
+	m_flTeleportDistanceSqr = sv_lagcompensation_teleport_dist.GetFloat() * sv_lagcompensation_teleport_dist.GetFloat();
+
+	VPROF_BUDGET( "FrameUpdatePostEntityThink", "CLagCompensationManager" );
+
+	// remove all records before that time:
+	int flDeadtime = gpGlobals->curtime - sv_maxunlag.GetFloat();
+
+	// Iterate all active players
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
+
+		CUtlFixedLinkedList< LagRecord > *track = &m_PlayerTrack[i-1];
+
+		if ( !pPlayer )
+		{
+			if ( track->Count() > 0 )
+			{
+				track->RemoveAll();
+			}
+
+			continue;
+		}
+
+		Assert( track->Count() < 1000 ); // insanity check
+
+		// remove tail records that are too old
+		intp tailIndex = track->Tail();
+		while ( track->IsValidIndex( tailIndex ) )
+		{
+			LagRecord &tail = track->Element( tailIndex );
+
+			// if tail is within limits, stop
+			if ( tail.m_flSimulationTime >= flDeadtime )
+				break;
+			
+			// remove tail, get new tail
+			track->Remove( tailIndex );
+			tailIndex = track->Tail();
+		}
+
+		// check if head has same simulation time
+		if ( track->Count() > 0 )
+		{
+			LagRecord &head = track->Element( track->Head() );
+
+			// check if player changed simulation time since last time updated
+			if ( head.m_flSimulationTime >= pPlayer->GetSimulationTime() )
+				continue; // don't add new entry for same or older time
+		}
+
+		// add new record to player track
+		LagRecord &record = track->Element( track->AddToHead() );
+
+		record.m_fFlags = 0;
+		if ( pPlayer->IsAlive() )
+		{
+			record.m_fFlags |= LC_ALIVE;
+		}
+
+		record.m_flSimulationTime	= pPlayer->GetSimulationTime();
+		record.m_vecAngles			= pPlayer->GetLocalAngles();
+		record.m_vecOrigin			= pPlayer->GetLocalOrigin();
+		record.m_vecMinsPreScaled	= pPlayer->CollisionProp()->OBBMinsPreScaled();
+		record.m_vecMaxsPreScaled	= pPlayer->CollisionProp()->OBBMaxsPreScaled();
+
+		int layerCount = pPlayer->GetNumAnimOverlays();
+		for( int layerIndex = 0; layerIndex < layerCount; ++layerIndex )
+		{
+			CAnimationLayer *currentLayer = pPlayer->GetAnimOverlay(layerIndex);
+			if( currentLayer )
+			{
+				record.m_layerRecords[layerIndex].m_cycle = currentLayer->m_flCycle;
+				record.m_layerRecords[layerIndex].m_order = currentLayer->m_nOrder;
+				record.m_layerRecords[layerIndex].m_sequence = currentLayer->m_nSequence;
+				record.m_layerRecords[layerIndex].m_weight = currentLayer->m_flWeight;
+			}
+		}
+		record.m_masterSequence = pPlayer->GetSequence();
+		record.m_masterCycle = pPlayer->GetCycle();
 	}
 
-	pRecord->m_nSimulatedTickCount = pEntity->m_nSimulatedTickCount;
-	pRecord->m_angLocalAngles	   = pEntity->GetLocalAngles();
-	pRecord->m_vecLocalOrigin	   = pEntity->GetLocalOrigin();
-	pRecord->m_vecMinsPreScaled	   = pEntity->CollisionProp()->OBBMinsPreScaled();
-	pRecord->m_vecMaxsPreScaled	   = pEntity->CollisionProp()->OBBMaxsPreScaled();
-
-#ifdef CSTRIKE_DLL
-	auto csPlayer = dynamic_cast< CCSPlayer* >( pEntity );
-
-	if ( csPlayer )
-	{
-		pRecord->m_angRenderAngles = csPlayer->GetRenderAngles();
-	}
-#endif
-
-	if ( bPush )
-	{
-		// Has the entity just been created ?
-		if ( pEntity->m_nSimulatedTickCount != 0 )
-		{
-			auto pnSimulatedTickCount = pLagTrack->m_iv_nSimulatedTickCount.Get();
-
-			if ( pnSimulatedTickCount && *pnSimulatedTickCount > pRecord->m_nSimulatedTickCount )
-			{
-				// TODO_ENHANCED: this is just being paranoid right now.
-				Error( "Abnormal simulation time that went backwards on entity %i %lld %lld\n",
-					   index,
-					   *pnSimulatedTickCount,
-					   pRecord->m_nSimulatedTickCount );
-			}
-		}
-		else
-		{
-			pLagTrack->ClearHistory( CIVLatchType::SIMULATION );
-		}
-
-		auto pnSimulatedTickCount = pLagTrack->m_iv_nSimulatedTickCount.Get();
-
-		if ( !pnSimulatedTickCount || ( *pnSimulatedTickCount != pRecord->m_nSimulatedTickCount ) )
-		{
-			pLagTrack->Push( CIVLatchType::SIMULATION, gpGlobals->snapshot_tickcount );
-
-			if ( sv_unlag_debug.GetInt() >= 2 )
-			{
-				ConMsg( "%f: Pushing entity %i for lag compensation with simulation time %lld\n",
-						gpGlobals->curtime,
-						index,
-						*pnSimulatedTickCount );
-			}
-		}
-	}
-
-	pLagTrack->SaveLastKnownValue( CIVLatchType::SIMULATION );
-
-	auto pAnim = dynamic_cast< CBaseAnimating* >( pEntity );
-
-	if ( pAnim )
-	{
-		// Save animation vars now
-		pRecord->m_nAnimatedTickCount = pAnim->m_nAnimatedTickCount;
-		pRecord->m_nSequence		  = pAnim->GetSequence();
-		pRecord->m_flCycle			  = pAnim->GetCycle();
-
-		auto pStudioHdr = pAnim->GetModelPtr();
-
-		if ( pStudioHdr )
-		{
-			for ( int paramIndex = 0; paramIndex < pStudioHdr->GetNumPoseParameters(); paramIndex++ )
-			{
-				pRecord->m_flPoseParameter[paramIndex] = pAnim->GetPoseParameterArray()[paramIndex];
-			}
-
-			for ( int boneIndex = 0; boneIndex < pStudioHdr->GetNumBoneControllers(); boneIndex++ )
-			{
-				pRecord->m_flEncodedController[boneIndex] = pAnim->GetBoneControllerArray()[boneIndex];
-			}
-		}
-	}
-
-	auto pAnimOverlay = dynamic_cast< CBaseAnimatingOverlay* >( pEntity );
-
-	if ( pAnimOverlay )
-	{
-		int layerCount = pAnimOverlay->GetNumAnimOverlays();
-
-		for ( int layerIndex = 0; layerIndex < layerCount; ++layerIndex )
-		{
-			auto layerRecord			   = &pRecord->m_LayerRecords[layerIndex];
-			CAnimationLayer* pCurrentLayer = pAnimOverlay->GetAnimOverlay( layerIndex );
-
-			if ( pCurrentLayer )
-			{
-				layerRecord->m_flCycle			  = pCurrentLayer->m_flCycle;
-				layerRecord->m_nOrder			  = pCurrentLayer->m_nOrder;
-				layerRecord->m_nSequence		  = pCurrentLayer->m_nSequence;
-				layerRecord->m_flWeight			  = pCurrentLayer->m_flWeight;
-				layerRecord->m_fFlags			  = pCurrentLayer->m_fFlags;
-				layerRecord->m_flPrevCycle		  = pCurrentLayer->m_flPrevCycle;
-				layerRecord->m_flLayerAnimtime	  = pCurrentLayer->m_flLayerAnimtime;
-				layerRecord->m_flLayerFadeOuttime = pCurrentLayer->m_flLayerFadeOuttime;
-			}
-		}
-	}
-
-	if ( bPush )
-	{
-		// Has the entity just been created ?
-		if ( pAnim && pAnim->m_nAnimatedTickCount != 0 )
-		{
-			auto pnAnimatedTickCount = pLagTrack->m_iv_nAnimatedTickCount.Get();
-
-			if ( pnAnimatedTickCount && *pnAnimatedTickCount > pRecord->m_nAnimatedTickCount )
-			{
-				// TODO_ENHANCED: this is just being paranoid right now.
-				Error( "Abnormal animation time that went backwards on entity %i %lld %lld\n",
-					   index,
-					   *pnAnimatedTickCount,
-					   pRecord->m_nAnimatedTickCount );
-			}
-		}
-		else
-		{
-			pLagTrack->ClearHistory( CIVLatchType::ANIMATION );
-		}
-
-		auto pnAnimatedTickCount = pLagTrack->m_iv_nAnimatedTickCount.Get();
-
-		if ( !pnAnimatedTickCount || ( *pnAnimatedTickCount != pRecord->m_nAnimatedTickCount ) )
-		{
-			pLagTrack->Push( CIVLatchType::ANIMATION, gpGlobals->snapshot_tickcount );
-
-			if ( sv_unlag_debug.GetInt() >= 3 )
-			{
-				ConMsg( "%f: Pushing entity %i for lag compensation with animation time %lld\n",
-						gpGlobals->curtime,
-						index,
-						*pnAnimatedTickCount );
-			}
-		}
-	}
-
-	pLagTrack->SaveLastKnownValue( CIVLatchType::ANIMATION );
+	//Clear the current player.
+	m_pCurrentPlayer = NULL;
 }
 
 // Called during player movement to set up/restore after lag compensation
-void CLagCompensationManager::StartLagCompensation( CBasePlayer* player, CUserCmd* cmd )
+void CLagCompensationManager::StartLagCompensation( CBasePlayer *player, CUserCmd *cmd )
 {
-	m_LagPlayer = player;
-
-	// Assume no entities need to be restored
-	m_RestoreEntity.ClearAll();
-	m_bNeedToRestore = false;
-
-	if ( !player->m_bLagCompensation // Player not wanting lag compensation
-		 || !sv_unlag.GetBool()		 // disabled by server admin
-		 || player->IsBot()			 // not for bots
-		 || player->IsObserver()	 // not for spectators
-	)
+	//DONT LAG COMP AGAIN THIS FRAME IF THERES ALREADY ONE IN PROGRESS
+	//IF YOU'RE HITTING THIS THEN IT MEANS THERES A CODE BUG
+	if ( m_pCurrentPlayer )
 	{
+		Assert( m_pCurrentPlayer == NULL );
+		Warning( "Trying to start a new lag compensation session while one is already active!\n" );
 		return;
 	}
+
+	// Assume no players need to be restored
+	m_RestorePlayer.ClearAll();
+	m_bNeedToRestore = false;
+
+	m_pCurrentPlayer = player;
+	
+	if ( !player->m_bLagCompensation		// Player not wanting lag compensation
+		 || (gpGlobals->maxClients <= 1)	// no lag compensation in single player
+		 || !sv_unlag.GetBool()				// disabled by server admin
+		 || player->IsBot() 				// not for bots
+		 || player->IsObserver()			// not for spectators
+		)
+		return;
 
 	// NOTE: Put this here so that it won't show up in single player mode.
 	VPROF_BUDGET( "StartLagCompensation", VPROF_BUDGETGROUP_OTHER_NETWORKING );
+	Q_memset( m_RestoreData, 0, sizeof( m_RestoreData ) );
+	Q_memset( m_ChangeData, 0, sizeof( m_ChangeData ) );
 
-	// Iterate all active entities
-	const CBitVec< MAX_EDICTS >* pEntityTransmitBits = engine->GetEntityTransmitBitsForClient( player->entindex() - 1 );
+	// Get true latency
 
-	// Iterate all active entities
-	for ( auto pEntity : g_pFastEntityLookUp->m_vecEntities )
+	// correct is the amout of time we have to correct game time
+	float correct = 0.0f;
+
+	INetChannelInfo *nci = engine->GetPlayerNetInfo( player->entindex() ); 
+
+	if ( nci )
 	{
-		int i = pEntity->entindex();
+		// add network latency
+		correct+= nci->GetLatency( FLOW_OUTGOING );
+	}
+
+	// calc number of view interpolation ticks - 1
+	int lerpTicks = TIME_TO_TICKS( player->m_fLerpTime );
+
+	// add view interpolation latency see C_BaseEntity::GetInterpolationAmount()
+	correct += TICKS_TO_TIME( lerpTicks );
+	
+	// check bouns [0,sv_maxunlag]
+	correct = clamp( correct, 0.0f, sv_maxunlag.GetFloat() );
+
+	// correct tick send by player 
+	int targettick = cmd->tick_count - lerpTicks;
+
+	// calc difference between tick send by player and our latency based tick
+	float deltaTime =  correct - TICKS_TO_TIME(gpGlobals->tickcount - targettick);
+
+	if ( fabs( deltaTime ) > 0.2f )
+	{
+		// difference between cmd time and latency is too big > 200ms, use time correction based on latency
+		// DevMsg("StartLagCompensation: delta too big (%.3f)\n", deltaTime );
+		targettick = gpGlobals->tickcount - TIME_TO_TICKS( correct );
+	}
+	
+	// Iterate all active players
+	const CBitVec<MAX_EDICTS> *pEntityTransmitBits = engine->GetEntityTransmitBitsForClient( player->entindex() - 1 );
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
+
+		if ( !pPlayer )
+		{
+			continue;
+		}
 
 		// Don't lag compensate yourself you loser...
-		if ( player->entindex() == i )
+		if ( player == pPlayer )
 		{
 			continue;
 		}
 
-		// Custom checks for if things should lag compensate (based on things like what team the entity is on).
-		if ( !player->WantsLagCompensationOnEntity( pEntity, cmd, pEntityTransmitBits ) )
-		{
+		// Custom checks for if things should lag compensate (based on things like what team the player is on).
+		if ( !player->WantsLagCompensationOnEntity( pPlayer, cmd, pEntityTransmitBits ) )
 			continue;
-		}
 
-		// TODO_ENHANCED:
-		// Physics on entities that collides player like moving platforms, funcs and moving triggers needs to be redone.
-		// Technically, Physics_RunThinkFunctions needs to be removed or drastically changed in order to ignore players
-		// collisions and make player collisions only happen in player command functions. For now we ignore other
-		// entities.
-		// If you'd like to lag compensate entities, I'd let you give a look on g_pPushedEntities.
-		if ( pEntity->IsPlayer() )
-		{
-			// Save entity values
-			TrackEntity< false >( pEntity );
-
-			// Move other entity back in time
-			BacktrackEntity( pEntity, i, cmd );
-		}
-
-		if ( sv_unlag_debug_entity.GetInt() == i && player->entindex() == 1 )
-		{
-			auto pInterpolatedRecord = &m_EntityTrack[i].m_RecordReferenced;
-
-			auto origin = pInterpolatedRecord->m_vecLocalOrigin;
-			auto angle	= pInterpolatedRecord->m_angLocalAngles;
-			auto mins	= pInterpolatedRecord->m_vecMinsPreScaled;
-			auto maxs	= pInterpolatedRecord->m_vecMaxsPreScaled;
-
-			debugoverlay->AddBoxOverlay( origin, mins, maxs, angle, 0, 0, 255, 128, gpGlobals->interval_per_tick );
-
-			debugoverlay->AddBoxOverlay( pEntity->GetLocalOrigin(),
-										 pEntity->CollisionProp()->OBBMinsPreScaled(),
-										 pEntity->CollisionProp()->OBBMaxsPreScaled(),
-										 pEntity->GetLocalAngles(),
-										 0,
-										 255,
-										 0,
-										 128,
-										 gpGlobals->interval_per_tick * 2.0f );
-		}
+		// Move other player back in time
+		BacktrackPlayer( pPlayer, TICKS_TO_TIME( targettick ) );
 	}
 }
 
-void CLagCompensationManager::BacktrackEntity( CBaseEntity* pEntity, int loopIndex, CUserCmd* cmd )
+void CLagCompensationManager::BacktrackPlayer( CBasePlayer *pPlayer, float flTargetTime )
 {
-	VPROF_BUDGET( "BacktrackEntity", "CLagCompensationManager" );
+	Vector org;
+	Vector minsPreScaled;
+	Vector maxsPreScaled;
+	QAngle ang;
 
-	// TODO_ENHANCED:
-	// to limit cheaters backtracking, we could their measure latency and approximatively check if it's
-	// reasonable enough and within range.
-	// sending predicted m_nTickBase and compare with server m_nTickBase would be a good start but client could lie.
-	// Latency should be really measured differently.
+	VPROF_BUDGET( "BacktrackPlayer", "CLagCompensationManager" );
+	int pl_index = pPlayer->entindex() - 1;
 
-	bool bNeedsRestore = false;
-#ifdef USERCMD_DEBUG_SIMULATION_DATA
-	auto nTargetSimulatedTickCount = cmd->simulationdata[loopIndex].sim_tick_count;
-	auto nTargetAnimatedTickCount  = cmd->simulationdata[loopIndex].anim_tick_count;
-#endif
-	auto pLagTrack = &m_EntityTrack[loopIndex];
+	// get track history of this player
+	CUtlFixedLinkedList< LagRecord > *track = &m_PlayerTrack[ pl_index ];
 
-	pLagTrack->SetInterpolationType( m_LagPlayer->m_iCurrentInterpolationType );
-
-#ifdef USERCMD_DEBUG_SIMULATION_DATA
-	// Somehow the client didn't care, might due to prediction or some other things like client created entities.
-	if ( nTargetSimulatedTickCount == 0 )
-	{
-		if ( sv_unlag_debug.GetBool() )
-		{
-			ConMsg( "Client has refused to lag compensate simulation data this entity, probably already predicted ( %i "
-					")\n",
-					pEntity->entindex() );
-		}
-	}
-	else
-#endif
-	{
-		BacktrackSimulationData( pEntity, loopIndex, cmd, bNeedsRestore );
-	}
-
-#ifdef USERCMD_DEBUG_SIMULATION_DATA
-	// This entity doesn't have animation or not cared by the player somehow.
-	if ( nTargetAnimatedTickCount == 0 )
-	{
-		if ( sv_unlag_debug.GetBool() )
-		{
-			ConMsg( "Client has refused to lag compensate animation data this entity, probably already predicted ( %i "
-					")\n",
-					pEntity->entindex() );
-		}
-	}
-	else
-#endif
-	{
-		BacktrackAnimationData( pEntity, loopIndex, cmd, bNeedsRestore );
-	}
-
-	if ( bNeedsRestore )
-	{
-		m_RestoreEntity.Set( loopIndex ); // remember that we changed this entity
-		m_bNeedToRestore = true;		  // we changed at least one entity
-	}
-}
-
-// TODO_ENHANCED: compare with snapshot_tickcount if we need precise measurement
-#ifdef USERCMD_DEBUG_SIMULATION_DATA
-void CLagCompensationManager::BacktrackSimulationData( CBaseEntity* pEntity,
-													   int loopIndex,
-													   CUserCmd* cmd,
-													   bool& bNeedsRestore )
-{
-	auto nTargetSimulatedTickCount = cmd->simulationdata[loopIndex].sim_tick_count;
-	auto bInterpolationEnabled	   = cmd->simulationdata[loopIndex].is_sim_interpolated;
-	auto flInterpolationAmountFrac = bInterpolationEnabled ? cmd->interpolated_amount_frac : 0;
-	auto pLagTrack				   = &m_EntityTrack[loopIndex];
-	auto pInterpolatedRecord	   = &pLagTrack->m_RecordReferenced;
-
-	// Find the corresponding simulation time, with the corresponding amount of ticks to interpolate with.
-	// We need to count it this way because we have no idea how much time passed by due to server fps loss.
-	size_t nAmountOfTicks = 0;
-
-	for ( size_t i = 0; i < MAX_UNLAG_TICKS; i++ )
-	{
-		auto pnSimulatedTickCount = pLagTrack->m_iv_nSimulatedTickCount.Get( i );
-
-		if ( !pnSimulatedTickCount )
-		{
-			break;
-		}
-
-		if ( *pnSimulatedTickCount == nTargetSimulatedTickCount )
-		{
-			nAmountOfTicks = i;
-			break;
-		}
-	}
-
-	size_t nMinimumAmountOfTicks = 0;
-
-	switch ( m_LagPlayer->m_iCurrentInterpolationType )
-	{
-		case CInterpolationType::LINEAR:
-		{
-			nMinimumAmountOfTicks = 1;
-			break;
-		}
-		case CInterpolationType::HERMITE:
-		{
-			nMinimumAmountOfTicks = 2;
-			break;
-		}
-		default:
-		{
-			Error( "CLagCompensationManager::BacktrackSimulationData: Unsupported interpolation %i\n",
-				   m_LagPlayer->m_iCurrentInterpolationType );
-			break;
-		}
-	}
-
-	if ( nAmountOfTicks < nMinimumAmountOfTicks )
-	{
-		if ( sv_unlag_debug.GetBool() )
-		{
-			ConMsg( "Couldn't find (enough) simulated time for entity %i: target = %f | last = %f\n",
-					pEntity->entindex(),
-					nTargetSimulatedTickCount,
-					pLagTrack->m_iv_nSimulatedTickCount.GetLastKnownValue() );
-		}
-
+	// check if we have at leat one entry
+	if ( track->Count() <= 0 )
 		return;
-	}
 
-	auto simulatedResult = pLagTrack->m_iv_nSimulatedTickCount.InterpolateReference( nAmountOfTicks,
-																					 flInterpolationAmountFrac );
+    intp curr = track->Head();
 
-	if ( bInterpolationEnabled )
+	LagRecord *prevRecord = NULL;
+	LagRecord *record = NULL;
+
+	Vector prevOrg = pPlayer->GetLocalOrigin();
+	
+	// Walk context looking for any invalidating event
+	while( track->IsValidIndex(curr) )
 	{
-		pLagTrack->m_iv_vecLocalOrigin.InterpolateReference( nAmountOfTicks, flInterpolationAmountFrac );
-		pLagTrack->m_iv_angLocalAngles.InterpolateReference( nAmountOfTicks, flInterpolationAmountFrac );
-		pLagTrack->m_iv_vecMinsPreScaled.InterpolateReference( nAmountOfTicks, flInterpolationAmountFrac );
-		pLagTrack->m_iv_vecMaxsPreScaled.InterpolateReference( nAmountOfTicks, flInterpolationAmountFrac );
+		// remember last record
+		prevRecord = record;
 
-#ifdef CSTRIKE_DLL
-		pLagTrack->m_iv_angRenderAngles.InterpolateReference( nAmountOfTicks, flInterpolationAmountFrac );
-#endif
-	}
-	else
-	{
-		pLagTrack->m_RecordReferenced.m_nSimulatedTickCount = *pLagTrack->m_iv_nSimulatedTickCount.Get( nAmountOfTicks );
-		pLagTrack->m_RecordReferenced.m_vecLocalOrigin	 = *pLagTrack->m_iv_vecLocalOrigin.Get( nAmountOfTicks );
-		pLagTrack->m_RecordReferenced.m_angLocalAngles	 = *pLagTrack->m_iv_angLocalAngles.Get( nAmountOfTicks );
-		pLagTrack->m_RecordReferenced.m_vecMinsPreScaled = *pLagTrack->m_iv_vecMinsPreScaled.Get( nAmountOfTicks );
-		pLagTrack->m_RecordReferenced.m_vecMaxsPreScaled = *pLagTrack->m_iv_vecMaxsPreScaled.Get( nAmountOfTicks );
-	}
+		// get next record
+		record = &track->Element( curr );
 
-	SpewBacktrackData( "simulation",
-					   pEntity,
-					   flInterpolationAmountFrac,
-					   simulatedResult.nAmountOfTicks,
-					   cmd->simulationdata[loopIndex].interpolated_sim_tick_count,
-					   pInterpolatedRecord->m_nSimulatedTickCount,
-					   cmd->simulationdata[loopIndex].sim_tick_count,
-					   cmd->simulationdata[loopIndex].end_sim_tick_count,
-					   simulatedResult.startref,
-					   simulatedResult.endref );
-
-	pEntity->SetLocalOrigin( pInterpolatedRecord->m_vecLocalOrigin );
-	pEntity->SetLocalAngles( pInterpolatedRecord->m_angLocalAngles );
-	pEntity->SetSize( pInterpolatedRecord->m_vecMinsPreScaled, pInterpolatedRecord->m_vecMaxsPreScaled );
-
-	// Game specific lag compensation
-#ifdef CSTRIKE_DLL
-	auto csPlayer = dynamic_cast< CCSPlayer* >( pEntity );
-
-	if ( csPlayer )
-	{
-		csPlayer->m_angRenderAngles = pInterpolatedRecord->m_angRenderAngles;
-	}
-#endif
-
-	// This needs to be changed at last.
-	pEntity->m_nSimulatedTickCount = pInterpolatedRecord->m_nSimulatedTickCount;
-
-	bNeedsRestore = true;
-}
-
-void CLagCompensationManager::BacktrackAnimationData( CBaseEntity* pEntity,
-													  int loopIndex,
-													  CUserCmd* cmd,
-													  bool& bNeedsRestore )
-{
-	auto nTargetAnimatedTickCount  = cmd->simulationdata[loopIndex].anim_tick_count;
-	auto bInterpolationEnabled	   = cmd->simulationdata[loopIndex].is_anim_interpolated;
-	auto flInterpolationAmountFrac = bInterpolationEnabled ? cmd->interpolated_amount_frac : 0;
-	auto pLagTrack				   = &m_EntityTrack[loopIndex];
-	auto pInterpolatedRecord	   = &pLagTrack->m_RecordReferenced;
-
-	// Find the corresponding simulation time, with the corresponding amount of ticks to interpolate with.
-	// We need to count it this way because we have no idea how much time passed by due to server fps loss.
-	size_t nAmountOfTicks = 0;
-
-	for ( size_t i = 0; i < MAX_UNLAG_TICKS; i++ )
-	{
-		auto pnAnimatedTickCount = pLagTrack->m_iv_nAnimatedTickCount.Get( i );
-
-		if ( !pnAnimatedTickCount )
+		if ( !(record->m_fFlags & LC_ALIVE) )
 		{
-			break;
+			// player most be alive, lost track
+			return;
 		}
 
-		if ( *pnAnimatedTickCount == nTargetAnimatedTickCount )
+		Vector delta = record->m_vecOrigin - prevOrg;
+		if ( delta.Length2DSqr() > m_flTeleportDistanceSqr )
 		{
-			nAmountOfTicks = i;
-			break;
+			// lost track, too much difference
+			return; 
 		}
+
+		// did we find a context smaller than target time ?
+		if ( record->m_flSimulationTime <= flTargetTime )
+			break; // hurra, stop
+
+		prevOrg = record->m_vecOrigin;
+
+		// go one step back
+		curr = track->Next( curr );
 	}
 
-	size_t nMinimumAmountOfTicks = 0;
+	Assert( record );
 
-	switch ( m_LagPlayer->m_iCurrentInterpolationType )
-	{
-		case CInterpolationType::LINEAR:
-		{
-			nMinimumAmountOfTicks = 1;
-			break;
-		}
-		case CInterpolationType::HERMITE:
-		{
-			nMinimumAmountOfTicks = 2;
-			break;
-		}
-		default:
-		{
-			Error( "CLagCompensationManager::BacktrackAnimationData: Unsupported interpolation %i\n",
-				   m_LagPlayer->m_iCurrentInterpolationType );
-			break;
-		}
-	}
-
-	if ( nAmountOfTicks < nMinimumAmountOfTicks )
+	if ( !record )
 	{
 		if ( sv_unlag_debug.GetBool() )
 		{
-			ConMsg( "Couldn't find enough animated time for entity %i (%f)\n",
-					pEntity->entindex(),
-					nTargetAnimatedTickCount );
+			DevMsg( "No valid positions in history for BacktrackPlayer client ( %s )\n", pPlayer->GetPlayerName() );
 		}
 
-		return;
+		return; // that should never happen
 	}
 
-	auto pAnim		  = dynamic_cast< CBaseAnimating* >( pEntity );
-	auto pAnimOverlay = dynamic_cast< CBaseAnimatingOverlay* >( pEntity );
-
-	auto animatedResult = pLagTrack->m_iv_nAnimatedTickCount.InterpolateReference( nAmountOfTicks,
-																				   flInterpolationAmountFrac );
-
-	if ( !bInterpolationEnabled )
+	float frac = 0.0f;
+	if ( prevRecord && 
+		 (record->m_flSimulationTime < flTargetTime) &&
+		 (record->m_flSimulationTime < prevRecord->m_flSimulationTime) )
 	{
-		pInterpolatedRecord->m_nAnimatedTickCount = *pLagTrack->m_iv_nAnimatedTickCount.Get( nAmountOfTicks );
+		// we didn't find the exact time but have a valid previous record
+		// so interpolate between these two records;
+
+		Assert( prevRecord->m_flSimulationTime > record->m_flSimulationTime );
+		Assert( flTargetTime < prevRecord->m_flSimulationTime );
+
+		// calc fraction between both records
+		frac = ( flTargetTime - record->m_flSimulationTime ) / 
+			( prevRecord->m_flSimulationTime - record->m_flSimulationTime );
+
+		Assert( frac > 0 && frac < 1 ); // should never extrapolate
+
+		ang				= Lerp( frac, record->m_vecAngles, prevRecord->m_vecAngles );
+		org				= Lerp( frac, record->m_vecOrigin, prevRecord->m_vecOrigin );
+		minsPreScaled	= Lerp( frac, record->m_vecMinsPreScaled, prevRecord->m_vecMinsPreScaled );
+		maxsPreScaled	= Lerp( frac, record->m_vecMaxsPreScaled, prevRecord->m_vecMaxsPreScaled );
+	}
+	else
+	{
+		// we found the exact record or no other record to interpolate with
+		// just copy these values since they are the best we have
+		org				= record->m_vecOrigin;
+		ang				= record->m_vecAngles;
+		minsPreScaled	= record->m_vecMinsPreScaled;
+		maxsPreScaled	= record->m_vecMaxsPreScaled;
 	}
 
-	SpewBacktrackData( "animation",
-					   pEntity,
-					   flInterpolationAmountFrac,
-					   animatedResult.nAmountOfTicks,
-					   cmd->simulationdata[loopIndex].interpolated_anim_tick_count,
-					   pInterpolatedRecord->m_nAnimatedTickCount,
-					   cmd->simulationdata[loopIndex].anim_tick_count,
-					   cmd->simulationdata[loopIndex].end_anim_tick_count,
-					   animatedResult.startref,
-					   animatedResult.endref );
-
-	if ( pAnim )
+	// See if this is still a valid position for us to teleport to
+	if ( sv_unlag_fixstuck.GetBool() )
 	{
-		pAnim->m_nAnimatedTickCount = pInterpolatedRecord->m_nAnimatedTickCount;
-
-		if ( bInterpolationEnabled )
+		// Try to move to the wanted position from our current position.
+		trace_t tr;
+		UTIL_TraceEntity( pPlayer, org, org, MASK_PLAYERSOLID, &tr );
+		if ( tr.startsolid || tr.allsolid )
 		{
-			pLagTrack->m_iv_nSequence.InterpolateReference( nAmountOfTicks, flInterpolationAmountFrac );
-		}
-		else
-		{
-			pInterpolatedRecord->m_nSequence = *pLagTrack->m_iv_nSequence.Get( nAmountOfTicks );
-		}
+			if ( sv_unlag_debug.GetBool() )
+				DevMsg( "WARNING: BackupPlayer trying to back player into a bad position - client %s\n", pPlayer->GetPlayerName() );
 
-		pAnim->SetSequence( pInterpolatedRecord->m_nSequence );
+			CBasePlayer *pHitPlayer = dynamic_cast<CBasePlayer *>( tr.m_pEnt );
 
-		// Check if looping
-		if ( bInterpolationEnabled )
-		{
-			pLagTrack->m_iv_flCycle.SetLooping( pAnim->IsSequenceLooping( pInterpolatedRecord->m_nSequence ) );
-			pLagTrack->m_iv_flCycle.InterpolateReference( nAmountOfTicks, flInterpolationAmountFrac );
-		}
-		else
-		{
-			pInterpolatedRecord->m_flCycle = *pLagTrack->m_iv_flCycle.Get( nAmountOfTicks );
-		}
-
-		pAnim->SetCycle( pInterpolatedRecord->m_flCycle );
-
-		auto pStudioHdr = pAnim->GetModelPtr();
-
-		if ( pStudioHdr )
-		{
-			for ( int paramIndex = 0; paramIndex < pStudioHdr->GetNumPoseParameters(); paramIndex++ )
+			// don't lag compensate the current player
+			if ( pHitPlayer && ( pHitPlayer != m_pCurrentPlayer ) )	
 			{
-				const mstudioposeparamdesc_t& Pose = pStudioHdr->pPoseParameter( paramIndex );
-
-				if ( bInterpolationEnabled )
+				// If we haven't backtracked this player, do it now
+				// this deliberately ignores WantsLagCompensationOnEntity.
+				if ( !m_RestorePlayer.Get( pHitPlayer->entindex() - 1 ) )
 				{
-					pLagTrack->m_iv_flPoseParameter[paramIndex].SetLooping( Pose.loop != 0.0f );
-					pLagTrack->m_iv_flPoseParameter[paramIndex].InterpolateReference( nAmountOfTicks,
-																					  flInterpolationAmountFrac );
-				}
-				else
-				{
-					pInterpolatedRecord->m_flPoseParameter[paramIndex] = *pLagTrack->m_iv_flPoseParameter[paramIndex]
-																			.Get( nAmountOfTicks );
-				}
+					// prevent recursion - save a copy of m_RestorePlayer,
+					// pretend that this player is off-limits
+					int pl_index = pPlayer->entindex() - 1;
 
-				pAnim->SetPoseParameterRaw( paramIndex, pInterpolatedRecord->m_flPoseParameter[paramIndex] );
+					// Temp turn this flag on
+					m_RestorePlayer.Set( pl_index );
+
+					BacktrackPlayer( pHitPlayer, flTargetTime );
+
+					// Remove the temp flag
+					m_RestorePlayer.Clear( pl_index );
+				}				
 			}
 
-			for ( int boneIndex = 0; boneIndex < pStudioHdr->GetNumBoneControllers(); boneIndex++ )
+			// now trace us back as far as we can go
+			UTIL_TraceEntity( pPlayer, pPlayer->GetLocalOrigin(), org, MASK_PLAYERSOLID, &tr );
+
+			if ( tr.startsolid || tr.allsolid )
 			{
-				if ( bInterpolationEnabled )
-				{
-					bool loop = ( pStudioHdr->pBonecontroller( boneIndex )->type
-								  & ( STUDIO_XR | STUDIO_YR | STUDIO_ZR ) )
-								!= 0;
-					pLagTrack->m_iv_flEncodedController[boneIndex].SetLooping( loop );
-					pLagTrack->m_iv_flEncodedController[boneIndex].InterpolateReference( nAmountOfTicks,
-																						 flInterpolationAmountFrac );
-				}
-				else
-				{
-					pInterpolatedRecord->m_flEncodedController[boneIndex] = *pLagTrack
-																			   ->m_iv_flEncodedController[boneIndex]
-																			   .Get( nAmountOfTicks );
-				}
+				// Our starting position is bogus
 
-				pAnim->SetPoseParameterRaw( boneIndex, pInterpolatedRecord->m_flEncodedController[boneIndex] );
-			}
-		}
-	}
-
-	if ( pAnimOverlay )
-	{
-		int layerCount = pAnimOverlay->GetNumAnimOverlays();
-
-		for ( int layerIndex = 0; layerIndex < layerCount; ++layerIndex )
-		{
-			if ( bInterpolationEnabled )
-			{
-				pLagTrack->m_iv_LayerRecords[layerIndex].InterpolateReference( nAmountOfTicks,
-																			   flInterpolationAmountFrac );
+				if ( sv_unlag_debug.GetBool() )
+					DevMsg( "Backtrack failed completely, bad starting position\n" );
 			}
 			else
 			{
-				pInterpolatedRecord->m_LayerRecords[layerIndex] = *pLagTrack->m_iv_LayerRecords[layerIndex].Get(
-				  nAmountOfTicks );
-			}
+				// We can get to a valid place, but not all the way to the target
+				Vector vPos;
+				VectorLerp( pPlayer->GetLocalOrigin(), org, tr.fraction * g_flFractionScale, vPos );
+				
+				// This is as close as we're going to get
+				org = vPos;
 
-			auto layerRecord			   = &pInterpolatedRecord->m_LayerRecords[layerIndex];
-			CAnimationLayer* pCurrentLayer = pAnimOverlay->GetAnimOverlay( layerIndex );
-
-			if ( pCurrentLayer )
-			{
-				pCurrentLayer->m_flCycle			= layerRecord->m_flCycle;
-				pCurrentLayer->m_nOrder				= layerRecord->m_nOrder;
-				pCurrentLayer->m_nSequence			= layerRecord->m_nSequence;
-				pCurrentLayer->m_flWeight			= layerRecord->m_flWeight;
-				pCurrentLayer->m_fFlags				= layerRecord->m_fFlags;
-				pCurrentLayer->m_flPrevCycle		= layerRecord->m_flPrevCycle;
-				pCurrentLayer->m_flLayerAnimtime	= layerRecord->m_flLayerAnimtime;
-				pCurrentLayer->m_flLayerFadeOuttime = layerRecord->m_flLayerFadeOuttime;
+				if ( sv_unlag_debug.GetBool() )
+					DevMsg( "Backtrack got most of the way\n" );
 			}
 		}
 	}
+	
+	// See if this represents a change for the player
+	int flags = 0;
+	LagRecord *restore = &m_RestoreData[ pl_index ];
+	LagRecord *change  = &m_ChangeData[ pl_index ];
+
+	QAngle angdiff = pPlayer->GetLocalAngles() - ang;
+	Vector orgdiff = pPlayer->GetLocalOrigin() - org;
+
+	// Always remember the pristine simulation time in case we need to restore it.
+	restore->m_flSimulationTime = pPlayer->GetSimulationTime();
+
+	if ( angdiff.LengthSqr() > LAG_COMPENSATION_EPS_SQR )
+	{
+		flags |= LC_ANGLES_CHANGED;
+		restore->m_vecAngles = pPlayer->GetLocalAngles();
+		pPlayer->SetLocalAngles( ang );
+		change->m_vecAngles = ang;
+	}
+
+	// Use absolute equality here
+	if ( minsPreScaled != pPlayer->CollisionProp()->OBBMinsPreScaled() || maxsPreScaled != pPlayer->CollisionProp()->OBBMaxsPreScaled() )
+	{
+		flags |= LC_SIZE_CHANGED;
+
+		restore->m_vecMinsPreScaled = pPlayer->CollisionProp()->OBBMinsPreScaled();
+		restore->m_vecMaxsPreScaled = pPlayer->CollisionProp()->OBBMaxsPreScaled();
+		
+		pPlayer->SetSize( minsPreScaled, maxsPreScaled );
+		
+		change->m_vecMinsPreScaled = minsPreScaled;
+		change->m_vecMaxsPreScaled = maxsPreScaled;
+	}
+
+	// Note, do origin at end since it causes a relink into the k/d tree
+	if ( orgdiff.LengthSqr() > LAG_COMPENSATION_EPS_SQR )
+	{
+		flags |= LC_ORIGIN_CHANGED;
+		restore->m_vecOrigin = pPlayer->GetLocalOrigin();
+		pPlayer->SetLocalOrigin( org );
+		change->m_vecOrigin = org;
+	}
+
+	// Sorry for the loss of the optimization for the case of people
+	// standing still, but you breathe even on the server.
+	// This is quicker than actually comparing all bazillion floats.
+	flags |= LC_ANIMATION_CHANGED;
+	restore->m_masterSequence = pPlayer->GetSequence();
+	restore->m_masterCycle = pPlayer->GetCycle();
+
+	bool interpolationAllowed = false;
+	if( prevRecord && (record->m_masterSequence == prevRecord->m_masterSequence) )
+	{
+		// If the master state changes, all layers will be invalid too, so don't interp (ya know, interp barely ever happens anyway)
+		interpolationAllowed = true;
+	}
+	
+	////////////////////////
+	// First do the master settings
+	bool interpolatedMasters = false;
+	if( frac > 0.0f && interpolationAllowed )
+	{
+		interpolatedMasters = true;
+		pPlayer->SetSequence( Lerp( frac, record->m_masterSequence, prevRecord->m_masterSequence ) );
+		pPlayer->SetCycle( Lerp( frac, record->m_masterCycle, prevRecord->m_masterCycle ) );
+
+		if( record->m_masterCycle > prevRecord->m_masterCycle )
+		{
+			// the older record is higher in frame than the newer, it must have wrapped around from 1 back to 0
+			// add one to the newer so it is lerping from .9 to 1.1 instead of .9 to .1, for example.
+			float newCycle = Lerp( frac, record->m_masterCycle, prevRecord->m_masterCycle + 1 );
+			pPlayer->SetCycle(newCycle < 1 ? newCycle : newCycle - 1 );// and make sure .9 to 1.2 does not end up 1.05
+		}
+		else
+		{
+			pPlayer->SetCycle( Lerp( frac, record->m_masterCycle, prevRecord->m_masterCycle ) );
+		}
+	}
+	if( !interpolatedMasters )
+	{
+		pPlayer->SetSequence(record->m_masterSequence);
+		pPlayer->SetCycle(record->m_masterCycle);
+	}
+
+	////////////////////////
+	// Now do all the layers
+	int layerCount = pPlayer->GetNumAnimOverlays();
+	for( int layerIndex = 0; layerIndex < layerCount; ++layerIndex )
+	{
+		CAnimationLayer *currentLayer = pPlayer->GetAnimOverlay(layerIndex);
+		if( currentLayer )
+		{
+			restore->m_layerRecords[layerIndex].m_cycle = currentLayer->m_flCycle;
+			restore->m_layerRecords[layerIndex].m_order = currentLayer->m_nOrder;
+			restore->m_layerRecords[layerIndex].m_sequence = currentLayer->m_nSequence;
+			restore->m_layerRecords[layerIndex].m_weight = currentLayer->m_flWeight;
+
+			bool interpolated = false;
+			if( (frac > 0.0f)  &&  interpolationAllowed )
+			{
+				LayerRecord &recordsLayerRecord = record->m_layerRecords[layerIndex];
+				LayerRecord &prevRecordsLayerRecord = prevRecord->m_layerRecords[layerIndex];
+				if( (recordsLayerRecord.m_order == prevRecordsLayerRecord.m_order)
+					&& (recordsLayerRecord.m_sequence == prevRecordsLayerRecord.m_sequence)
+					)
+				{
+					// We can't interpolate across a sequence or order change
+					interpolated = true;
+					if( recordsLayerRecord.m_cycle > prevRecordsLayerRecord.m_cycle )
+					{
+						// the older record is higher in frame than the newer, it must have wrapped around from 1 back to 0
+						// add one to the newer so it is lerping from .9 to 1.1 instead of .9 to .1, for example.
+						float newCycle = Lerp( frac, recordsLayerRecord.m_cycle, prevRecordsLayerRecord.m_cycle + 1 );
+						currentLayer->m_flCycle = newCycle < 1 ? newCycle : newCycle - 1;// and make sure .9 to 1.2 does not end up 1.05
+					}
+					else
+					{
+						currentLayer->m_flCycle = Lerp( frac, recordsLayerRecord.m_cycle, prevRecordsLayerRecord.m_cycle  );
+					}
+					currentLayer->m_nOrder = recordsLayerRecord.m_order;
+					currentLayer->m_nSequence = recordsLayerRecord.m_sequence;
+					currentLayer->m_flWeight = Lerp( frac, recordsLayerRecord.m_weight, prevRecordsLayerRecord.m_weight  );
+				}
+			}
+			if( !interpolated )
+			{
+				//Either no interp, or interp failed.  Just use record.
+				currentLayer->m_flCycle = record->m_layerRecords[layerIndex].m_cycle;
+				currentLayer->m_nOrder = record->m_layerRecords[layerIndex].m_order;
+				currentLayer->m_nSequence = record->m_layerRecords[layerIndex].m_sequence;
+				currentLayer->m_flWeight = record->m_layerRecords[layerIndex].m_weight;
+			}
+		}
+	}
+	
+	if ( !flags )
+		return; // we didn't change anything
 
 	if ( sv_lagflushbonecache.GetBool() )
+		pPlayer->InvalidateBoneCache();
+
+	/*char text[256]; Q_snprintf( text, sizeof(text), "time %.2f", flTargetTime );
+	pPlayer->DrawServerHitboxes( 10 );
+	NDebugOverlay::Text( org, text, false, 10 );
+	NDebugOverlay::EntityBounds( pPlayer, 255, 0, 0, 32, 10 ); */
+
+	m_RestorePlayer.Set( pl_index ); //remember that we changed this player
+	m_bNeedToRestore = true;  // we changed at least one player
+	restore->m_fFlags = flags; // we need to restore these flags
+	change->m_fFlags = flags; // we have changed these flags
+
+	if( sv_showlagcompensation.GetInt() == 1 )
 	{
-		if ( pAnim )
-		{
-			pAnim->InvalidateBoneCache();
-		}
+		pPlayer->DrawServerHitboxes(4, true);
 	}
-
-	bNeedsRestore = true;
-}
-#else
-
-void CLagCompensationManager::BacktrackSimulationData( CBaseEntity* pEntity,
-													   int loopIndex,
-													   CUserCmd* cmd,
-													   bool& bNeedsRestore )
-{
-	auto flInterpolationAmountFrac = cmd->interpolated_amount_frac;
-	auto pLagTrack				   = &m_EntityTrack[loopIndex];
-	auto pInterpolatedRecord	   = &pLagTrack->m_RecordReferenced;
-	auto nTargetSnapshotTickCount  = cmd->snapshot_tickcount;
-
-	pLagTrack->m_iv_nSimulatedTickCount.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-
-	pLagTrack->m_iv_vecLocalOrigin.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-	pLagTrack->m_iv_angLocalAngles.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-	pLagTrack->m_iv_vecMinsPreScaled.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-	pLagTrack->m_iv_vecMaxsPreScaled.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-
-#ifdef CSTRIKE_DLL
-	pLagTrack->m_iv_angRenderAngles.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-#endif
-
-	pEntity->SetLocalOrigin( pInterpolatedRecord->m_vecLocalOrigin );
-	pEntity->SetLocalAngles( pInterpolatedRecord->m_angLocalAngles );
-	pEntity->SetSize( pInterpolatedRecord->m_vecMinsPreScaled, pInterpolatedRecord->m_vecMaxsPreScaled );
-
-	// Game specific lag compensation
-#ifdef CSTRIKE_DLL
-	auto csPlayer = dynamic_cast< CCSPlayer* >( pEntity );
-
-	if ( csPlayer )
-	{
-		csPlayer->m_angRenderAngles = pInterpolatedRecord->m_angRenderAngles;
-	}
-#endif
-
-	// This needs to be changed at last.
-	pEntity->m_nSimulatedTickCount = pInterpolatedRecord->m_nSimulatedTickCount;
-
-	bNeedsRestore = true;
 }
 
-void CLagCompensationManager::BacktrackAnimationData( CBaseEntity* pEntity,
-													  int loopIndex,
-													  CUserCmd* cmd,
-													  bool& bNeedsRestore )
+
+void CLagCompensationManager::FinishLagCompensation( CBasePlayer *player )
 {
-	auto nTargetSnapshotTickCount  = cmd->snapshot_tickcount;
-	auto flInterpolationAmountFrac = cmd->interpolated_amount_frac;
-	auto pLagTrack				   = &m_EntityTrack[loopIndex];
-	auto pInterpolatedRecord	   = &pLagTrack->m_RecordReferenced;
+	VPROF_BUDGET_FLAGS( "FinishLagCompensation", VPROF_BUDGETGROUP_OTHER_NETWORKING, BUDGETFLAG_CLIENT|BUDGETFLAG_SERVER );
 
-	auto pAnim		  = dynamic_cast< CBaseAnimating* >( pEntity );
-	auto pAnimOverlay = dynamic_cast< CBaseAnimatingOverlay* >( pEntity );
-
-	pLagTrack->m_iv_nAnimatedTickCount.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-
-	if ( pAnim )
-	{
-		pAnim->m_nAnimatedTickCount = pInterpolatedRecord->m_nAnimatedTickCount;
-
-		pLagTrack->m_iv_nSequence.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-
-		pAnim->SetSequence( pInterpolatedRecord->m_nSequence );
-
-		pLagTrack->m_iv_flCycle.SetLooping( pAnim->IsSequenceLooping( pInterpolatedRecord->m_nSequence ) );
-		pLagTrack->m_iv_flCycle.Interpolate( nTargetSnapshotTickCount, 0, flInterpolationAmountFrac );
-
-		pAnim->SetCycle( pInterpolatedRecord->m_flCycle );
-
-		auto pStudioHdr = pAnim->GetModelPtr();
-
-		if ( pStudioHdr )
-		{
-			for ( int paramIndex = 0; paramIndex < pStudioHdr->GetNumPoseParameters(); paramIndex++ )
-			{
-				const mstudioposeparamdesc_t& Pose = pStudioHdr->pPoseParameter( paramIndex );
-
-				pLagTrack->m_iv_flPoseParameter[paramIndex].SetLooping( Pose.loop != 0.0f );
-				pLagTrack->m_iv_flPoseParameter[paramIndex].Interpolate( nTargetSnapshotTickCount,
-																		 0,
-																		 flInterpolationAmountFrac );
-
-				pAnim->SetPoseParameterRaw( paramIndex, pInterpolatedRecord->m_flPoseParameter[paramIndex] );
-			}
-
-			for ( int boneIndex = 0; boneIndex < pStudioHdr->GetNumBoneControllers(); boneIndex++ )
-			{
-				bool loop = ( pStudioHdr->pBonecontroller( boneIndex )->type & ( STUDIO_XR | STUDIO_YR | STUDIO_ZR ) )
-							!= 0;
-				pLagTrack->m_iv_flEncodedController[boneIndex].SetLooping( loop );
-				pLagTrack->m_iv_flEncodedController[boneIndex].Interpolate( nTargetSnapshotTickCount,
-																			0,
-																			flInterpolationAmountFrac );
-
-				pAnim->SetPoseParameterRaw( boneIndex, pInterpolatedRecord->m_flEncodedController[boneIndex] );
-			}
-		}
-	}
-
-	if ( pAnimOverlay )
-	{
-		int layerCount = pAnimOverlay->GetNumAnimOverlays();
-
-		for ( int layerIndex = 0; layerIndex < layerCount; ++layerIndex )
-		{
-			pLagTrack->m_iv_LayerRecords[layerIndex].Interpolate( nTargetSnapshotTickCount,
-																  0,
-																  flInterpolationAmountFrac );
-
-			auto layerRecord			   = &pInterpolatedRecord->m_LayerRecords[layerIndex];
-			CAnimationLayer* pCurrentLayer = pAnimOverlay->GetAnimOverlay( layerIndex );
-
-			if ( pCurrentLayer )
-			{
-				pCurrentLayer->m_flCycle			= layerRecord->m_flCycle;
-				pCurrentLayer->m_nOrder				= layerRecord->m_nOrder;
-				pCurrentLayer->m_nSequence			= layerRecord->m_nSequence;
-				pCurrentLayer->m_flWeight			= layerRecord->m_flWeight;
-				pCurrentLayer->m_fFlags				= layerRecord->m_fFlags;
-				pCurrentLayer->m_flPrevCycle		= layerRecord->m_flPrevCycle;
-				pCurrentLayer->m_flLayerAnimtime	= layerRecord->m_flLayerAnimtime;
-				pCurrentLayer->m_flLayerFadeOuttime = layerRecord->m_flLayerFadeOuttime;
-			}
-		}
-	}
-
-	if ( sv_lagflushbonecache.GetBool() )
-	{
-		if ( pAnim )
-		{
-			pAnim->InvalidateBoneCache();
-		}
-	}
-
-	bNeedsRestore = true;
-}
-
-#endif
-
-void CLagCompensationManager::FinishLagCompensation( CBasePlayer* player )
-{
-	VPROF_BUDGET_FLAGS( "FinishLagCompensation",
-						VPROF_BUDGETGROUP_OTHER_NETWORKING,
-						BUDGETFLAG_CLIENT | BUDGETFLAG_SERVER );
+	m_pCurrentPlayer = NULL;
 
 	if ( !m_bNeedToRestore )
-	{
-		return; // no entities was changed at all
-	}
+		return; // no player was changed at all
 
-	// Iterate all active entities
-	for ( auto pEntity = gEntList.FirstEnt(); pEntity != NULL; pEntity = gEntList.NextEnt( pEntity ) )
+	// Iterate all active players
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
 	{
-		int i = pEntity->entindex();
-
-		if ( !m_RestoreEntity.Get( i ) )
+		int pl_index = i - 1;
+		
+		if ( !m_RestorePlayer.Get( pl_index ) )
 		{
-			// entity wasn't changed by lag compensation
+			// player wasn't changed by lag compensation
 			continue;
 		}
 
-		auto pLagTrack = &m_EntityTrack[i];
-		pLagTrack->RestoreToLastKnownValue();
-
-		auto pRestoreRecord = &pLagTrack->m_RecordReferenced;
-
-		pEntity->SetSize( pRestoreRecord->m_vecMinsPreScaled, pRestoreRecord->m_vecMaxsPreScaled );
-		pEntity->SetLocalAngles( pRestoreRecord->m_angLocalAngles );
-		pEntity->SetLocalOrigin( pRestoreRecord->m_vecLocalOrigin );
-
-#ifdef CSTRIKE_DLL
-		auto csPlayer = dynamic_cast< CCSPlayer* >( pEntity );
-
-		if ( csPlayer )
+		CBasePlayer *pPlayer = UTIL_PlayerByIndex( i );
+		if ( !pPlayer )
 		{
-			csPlayer->m_angRenderAngles = pRestoreRecord->m_angRenderAngles;
+			continue;
 		}
+
+		LagRecord *restore = &m_RestoreData[ pl_index ];
+		LagRecord *change  = &m_ChangeData[ pl_index ];
+
+		bool restoreSimulationTime = false;
+
+		if ( restore->m_fFlags & LC_SIZE_CHANGED )
+		{
+			restoreSimulationTime = true;
+	
+			// see if simulation made any changes, if no, then do the restore, otherwise,
+			//  leave new values in
+			if ( pPlayer->CollisionProp()->OBBMinsPreScaled() == change->m_vecMinsPreScaled &&
+				pPlayer->CollisionProp()->OBBMaxsPreScaled() == change->m_vecMaxsPreScaled )
+			{
+				// Restore it
+				pPlayer->SetSize( restore->m_vecMinsPreScaled, restore->m_vecMaxsPreScaled );
+			}
+#ifdef STAGING_ONLY
+			else
+			{
+				Warning( "Should we really not restore the size?\n" );
+			}
 #endif
+		}
 
-		auto pAnim = dynamic_cast< CBaseAnimating* >( pEntity );
+		if ( restore->m_fFlags & LC_ANGLES_CHANGED )
+		{		   
+			restoreSimulationTime = true;
 
-		if ( pAnim )
-		{
-			pAnim->m_nAnimatedTickCount = pRestoreRecord->m_nAnimatedTickCount;
-
-			pAnim->SetSequence( pRestoreRecord->m_nSequence );
-			pAnim->SetCycle( pRestoreRecord->m_flCycle );
-
-			CStudioHdr* pStudioHdr = pAnim->GetModelPtr();
-
-			if ( pStudioHdr )
+			if ( pPlayer->GetLocalAngles() == change->m_vecAngles )
 			{
-				for ( int paramIndex = 0; paramIndex < pStudioHdr->GetNumPoseParameters(); paramIndex++ )
-				{
-					pAnim->SetPoseParameterRaw( paramIndex, pRestoreRecord->m_flPoseParameter[paramIndex] );
-				}
+				pPlayer->SetLocalAngles( restore->m_vecAngles );
+			}
+		}
 
-				for ( int encIndex = 0; encIndex < pStudioHdr->GetNumBoneControllers(); encIndex++ )
+		if ( restore->m_fFlags & LC_ORIGIN_CHANGED )
+		{
+			restoreSimulationTime = true;
+
+			// Okay, let's see if we can do something reasonable with the change
+			Vector delta = pPlayer->GetLocalOrigin() - change->m_vecOrigin;
+			
+			// If it moved really far, just leave the player in the new spot!!!
+			if ( delta.Length2DSqr() < m_flTeleportDistanceSqr )
+			{
+				RestorePlayerTo( pPlayer, restore->m_vecOrigin + delta );
+			}
+		}
+
+		if( restore->m_fFlags & LC_ANIMATION_CHANGED )
+		{
+			restoreSimulationTime = true;
+
+			pPlayer->SetSequence(restore->m_masterSequence);
+			pPlayer->SetCycle(restore->m_masterCycle);
+
+			int layerCount = pPlayer->GetNumAnimOverlays();
+			for( int layerIndex = 0; layerIndex < layerCount; ++layerIndex )
+			{
+				CAnimationLayer *currentLayer = pPlayer->GetAnimOverlay(layerIndex);
+				if( currentLayer )
 				{
-					pAnim->SetBoneControllerRaw( encIndex, pRestoreRecord->m_flEncodedController[encIndex] );
+					currentLayer->m_flCycle = restore->m_layerRecords[layerIndex].m_cycle;
+					currentLayer->m_nOrder = restore->m_layerRecords[layerIndex].m_order;
+					currentLayer->m_nSequence = restore->m_layerRecords[layerIndex].m_sequence;
+					currentLayer->m_flWeight = restore->m_layerRecords[layerIndex].m_weight;
 				}
 			}
 		}
 
-		auto pAnimOverlay = dynamic_cast< CBaseAnimatingOverlay* >( pEntity );
-
-		if ( pAnimOverlay )
+		if ( restoreSimulationTime )
 		{
-			int layerCount = pAnimOverlay->GetNumAnimOverlays();
-
-			for ( int layerIndex = 0; layerIndex < layerCount; ++layerIndex )
-			{
-				auto layerRecord			   = &pRestoreRecord->m_LayerRecords[layerIndex];
-				CAnimationLayer* pCurrentLayer = pAnimOverlay->GetAnimOverlay( layerIndex );
-
-				if ( pCurrentLayer )
-				{
-					pCurrentLayer->m_flCycle			= layerRecord->m_flCycle;
-					pCurrentLayer->m_nOrder				= layerRecord->m_nOrder;
-					pCurrentLayer->m_nSequence			= layerRecord->m_nSequence;
-					pCurrentLayer->m_flWeight			= layerRecord->m_flWeight;
-					pCurrentLayer->m_fFlags				= layerRecord->m_fFlags;
-					pCurrentLayer->m_flPrevCycle		= layerRecord->m_flPrevCycle;
-					pCurrentLayer->m_flLayerAnimtime	= layerRecord->m_flLayerAnimtime;
-					pCurrentLayer->m_flLayerFadeOuttime = layerRecord->m_flLayerFadeOuttime;
-				}
-			}
+			pPlayer->SetSimulationTime( restore->m_flSimulationTime );
 		}
-
-		// This needs to be changed at last.
-		pEntity->m_nSimulatedTickCount = pRestoreRecord->m_nSimulatedTickCount;
 	}
 }
 
-void CLagCompensationManager::SpewBacktrackData( const std::string& pszContext,
-												 CBaseEntity* pEntity,
-												 float flInterpolationAmountFrac,
-												 size_t nAmountOfTicks,
-												 uint64 nClientInterpolatedTickCount,
-												 uint64 nServerInterpolatedTickCount,
-												 uint64 nClientStartTickCount,
-												 uint64 nClientEndTickCount,
-												 uint64 nServerStartTickCount,
-												 uint64 nServerEndTickCount )
-{
-	std::string result;
 
-	bool bIsAnError = false;
-
-	auto StartResult = [&]()
-	{
-		result += "[ " + std::to_string( m_LagPlayer->GetTimeBase() ) + " ]: player "
-				  + std::string( m_LagPlayer->GetPlayerName() );
-		result += " unlagged " + pszContext + " data on entity " + std::to_string( pEntity->entindex() ) + " with "
-				  + std::to_string( nAmountOfTicks ) + " ticks and frac " + std::to_string( flInterpolationAmountFrac )
-				  + " ";
-	};
-
-	auto EndResult = [&]()
-	{
-		result += " server interval = [ " + std::to_string( nServerStartTickCount ) + ", "
-				  + std::to_string( nServerEndTickCount ) + " ] |";
-		result += " client interval = [ " + std::to_string( nClientStartTickCount ) + ", "
-				  + std::to_string( nClientEndTickCount ) + " ]";
-		std::string strInterpType;
-
-		switch ( m_LagPlayer->m_iCurrentInterpolationType )
-		{
-			case CInterpolationType::LINEAR:
-			{
-				strInterpType = "linear";
-				break;
-			}
-			case CInterpolationType::HERMITE:
-			{
-				strInterpType = "hermite";
-				break;
-			}
-			default:
-			{
-				break;
-			}
-		}
-
-		result += " interpolation type: " + strInterpType;
-	};
-
-	// Technically should never happen, server should be always be able to interpolate and client always give a value,
-	// maybe uninterpolated, but for server history.
-	if ( nClientInterpolatedTickCount != nServerInterpolatedTickCount )
-	{
-		if ( nClientStartTickCount != nClientEndTickCount )
-		{
-			StartResult();
-			result += "where client and server interpolation mistmatches, server("
-					  + std::to_string( nServerInterpolatedTickCount ) + ") != client("
-					  + std::to_string( nClientInterpolatedTickCount ) + ") -> ";
-			EndResult();
-			bIsAnError = true;
-		}
-		else
-		{
-			StartResult();
-			result += "where client and server interpolation mistmatches but interpolation disabled / spawn which "
-					  "needs fixing: server("
-					  + std::to_string( nServerInterpolatedTickCount ) + ") != client("
-					  + std::to_string( nClientInterpolatedTickCount ) + ") -> ";
-			EndResult();
-		}
-	}
-	else if ( nClientStartTickCount == nClientEndTickCount )
-	{
-		StartResult();
-		result += "where client disabled interpolation or doesn't have enough history (could be a full entity "
-				  "update, spawn, etc ...) -> ";
-		EndResult();
-	}
-	// Should never happen anymore, it means TrackEntity doesn't track at the right time the client data or client
-	// data isn't sent or received correctly somehow.
-	else if ( nClientStartTickCount != nServerStartTickCount || nClientEndTickCount != nServerEndTickCount )
-	{
-		StartResult();
-		result	   += "where client has a problematic server timeline -> ";
-		bIsAnError	= true;
-		EndResult();
-	}
-
-	if ( !result.empty() )
-	{
-		if ( bIsAnError )
-		{
-			Error( "%s\n", result.c_str() );
-		}
-		else
-		{
-			ConMsg( "%s\n", result.c_str() );
-		}
-	}
-}

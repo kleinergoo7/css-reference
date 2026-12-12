@@ -223,7 +223,6 @@ BEGIN_DATADESC( CBaseAnimating )
 	DEFINE_INPUTFUNC( FIELD_VECTOR, "SetModelScale", InputSetModelScale ),
 
 	DEFINE_FIELD( m_fBoneCacheFlags, FIELD_SHORT ),
-//	DEFINE_FIELD( m_nAnimatedTickCount, FIELD_TICK ),
 
 	END_DATADESC()
 
@@ -265,7 +264,6 @@ IMPLEMENT_SERVERCLASS_ST(CBaseAnimating, DT_BaseAnimating)
 	SendPropFloat( SENDINFO( m_fadeMaxDist ), 0, SPROP_NOSCALE ),
 	SendPropFloat( SENDINFO( m_flFadeScale ), 0, SPROP_NOSCALE ),
 	SendPropBool( SENDINFO( m_bUseIks ) ),
-	SendPropInt( SENDINFO( m_nAnimatedTickCount ) )
 END_SEND_TABLE()
 
 
@@ -293,7 +291,6 @@ CBaseAnimating::CBaseAnimating()
 	m_flFadeScale = 0.0f;
 	m_fBoneCacheFlags = 0;
 	m_bUseIks = true;
-	m_nAnimatedTickCount = 0;
 }
 
 CBaseAnimating::~CBaseAnimating()
@@ -457,7 +454,6 @@ void CBaseAnimating::StudioFrameAdvanceInternal( CStudioHdr *pStudioHdr, float f
 
 	InvalidateBoneCacheIfOlderThan( 0 );
 
-	m_nAnimatedTickCount = m_nGlobalSimulatedTickCount;
 }
 
 void CBaseAnimating::InvalidateBoneCacheIfOlderThan( float deltaTime )
@@ -1575,17 +1571,6 @@ void CBaseAnimating::UpdateStepOrigin()
 	m_flEstIkFloor = GetLocalOrigin().z;
 }
 
-void CBaseAnimating::ProcessMuzzleFlashEvent()
-{
-	IGameEvent* event = gameeventmanager->CreateEvent( "muzzle_flash" );
-
-	if ( event )
-	{
-		event->SetInt( "entindex", entindex() );
-		gameeventmanager->FireEvent( event );
-	}
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Returns the origin to use for model rendering
@@ -1972,7 +1957,7 @@ void CBaseAnimating::BuildMatricesWithBoneMerge(
 	}
 }
 
-ConVar sv_pvsskipanimation( "sv_pvsskipanimation", "0", FCVAR_ARCHIVE, "Skips SetupBones when npc's are outside the PVS" );
+ConVar sv_pvsskipanimation( "sv_pvsskipanimation", "1", FCVAR_ARCHIVE, "Skips SetupBones when npc's are outside the PVS" );
 ConVar ai_setupbones_debug( "ai_setupbones_debug", "0", 0, "Shows that bones that are setup every think" );
 
 

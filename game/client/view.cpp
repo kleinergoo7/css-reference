@@ -152,14 +152,7 @@ static void CalcDemoViewOverride( Vector &origin, QAngle &angles )
 {
 	engine->SetViewAngles( s_DemoAngle );
 
-	input->ExtraMovementSample( gpGlobals->tickcount, 0, gpGlobals->absoluteframetime, true );
-
-	static int iOldTickCount = 0;
-
-	if (iOldTickCount != gpGlobals->tickcount)
-	{
-		iOldTickCount = gpGlobals->tickcount;
-	}
+	input->ExtraMouseSample( gpGlobals->absoluteframetime, true );
 
 	engine->GetViewAngles( s_DemoAngle );
 

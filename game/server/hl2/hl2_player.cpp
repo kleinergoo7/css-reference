@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "hl2_player.h"
 #include "globalstate.h"
 #include "game.h"

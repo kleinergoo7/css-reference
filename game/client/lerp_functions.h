@@ -10,7 +10,6 @@
 #pragma once
 #endif
 
-#include "rangecheckedvar.h"
 
 template <class T>
 inline T LoopingLerp( float flPercent, T flFrom, T flTo )
@@ -77,10 +76,6 @@ inline T Derivative_Hermite( float t, const T& p0, const T& p1, const T& p2 )
 
 
 inline void Lerp_Clamp( int val )
-{
-}
-
-inline void Lerp_Clamp( uint64 val )
 {
 }
 
@@ -163,54 +158,6 @@ inline float LoopingLerp_Hermite( float t, float p0, float p1, float p2 )
 	return s;
 }
 
-template <>
-inline int LoopingLerp( float flPercent, int from, int to )
-{
-	return from;
-}
-
-template <>
-inline int Lerp( float flPercent, int const &from, int const &to )
-{
-	return from;
-}
-
-template <>
-inline int LoopingLerp_Hermite( float flPercent, int prev, int from, int to )
-{
-	return from;
-}
-
-template <>
-inline int Lerp_Hermite( float flPercent, const int& prev, const int& from, const int& to )
-{
-	return from;
-}
-
-
-template <>
-inline uint64 LoopingLerp( float flPercent, uint64 from, uint64 to )
-{
-	return from;
-}
-
-template <>
-inline uint64 Lerp( float flPercent, uint64 const &from, uint64 const &to )
-{
-	return from;
-}
-
-template <>
-inline uint64 LoopingLerp_Hermite( float flPercent, uint64 prev, uint64 from, uint64 to )
-{
-	return from;
-}
-
-template <>
-inline uint64 Lerp_Hermite( float flPercent, const uint64& prev, const uint64& from, const uint64& to )
-{
-	return from;
-}
 
 // NOTE: C_AnimationLayer has its own versions of these functions in animationlayer.h.
 

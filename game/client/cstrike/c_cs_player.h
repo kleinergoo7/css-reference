@@ -43,7 +43,6 @@ public:
 	~C_CSPlayer();
 
 	virtual void Simulate();
-	virtual void PostThink();
 
 	bool HasDefuser() const;
 
@@ -91,7 +90,7 @@ public:
 	virtual void OnDataChanged( DataUpdateType_t type );
 	virtual void PreDataUpdate( DataUpdateType_t updateType );
 	virtual void PostDataUpdate( DataUpdateType_t updateType );
-	virtual bool Interpolate( size_t nAmountOfTicks, float flInterpolationAmountFrac );
+	virtual bool Interpolate( float currentTime );
 	virtual void UpdateStepSound( surfacedata_t *psurface, const Vector &vecOrigin, const Vector &vecVelocity  );
 	virtual surfacedata_t * GetFootstepSurface( const Vector &origin, const char *surfaceName );
 	virtual void ValidateModelIndex( void );
@@ -345,7 +344,6 @@ private:
 	Vector m_vecRagdollVelocity;
 
 	CInterpolatedVar< QAngle >	m_iv_angEyeAngles;
-	CInterpolatedVar< QAngle >	m_iv_angRenderAngles;
 
 	// ID Target
 	int					m_iIDEntIndex;
@@ -385,82 +383,10 @@ private:
     // HPE_END
     //=============================================================================
 
-    void DrawBullet(const Vector& src,
-                    const Vector& endpos,
-                    const Vector& mins,
-                    const Vector& maxs,
-					const QAngle& angles,
-                    int r,
-                    int g,
-                    int b,
-                    int a,
-                    float duration);
 
 	C_CSPlayer( const C_CSPlayer& );
 
   public:
-	// Around 256 bullets, should be way enough to debug out what happned...
-	static constexpr auto MAX_HISTORY_HITBOX_RECORDS = 256;
-
-	struct AnimLayerRecord
-	{
-		int m_nSequence;
-		float m_flCycle;
-		float m_flWeight;
-		int m_nOrder;
-		int m_fFlags;
-	};
-
-	struct BulletTraceRecord
-	{
-		Vector m_vecSrc;
-		Vector m_vecDst;
-		Vector m_vecMins;
-		Vector m_vecMaxs;
-		QAngle m_angSrcAngles;
-		int m_nAttackerTickBase;
-		int m_nBullet;
-		int m_nTraceIteration;
-		bool m_bPenetrated;
-	};
-
-	using bullet_trace_track_t = CUtlCircularBuffer< BulletTraceRecord, MAX_HISTORY_HITBOX_RECORDS >;
-	bullet_trace_track_t m_BulletTraceTrack;
-
-	struct ShootPositionRecord
-	{
-		Vector m_vecFirePosition;
-		int m_nTickBase;
-		bool m_bDrawn;
-	};
-
-	static constexpr auto MAX_HISTORY_SHOOT_POSITION_RECORDS = 64;
-	using shoot_position_track_t = CUtlCircularBuffer< ShootPositionRecord, MAX_HISTORY_SHOOT_POSITION_RECORDS >;
-	shoot_position_track_t m_BulletShootPositionTrack;
-
-	struct HitboxRecord
-	{
-		uint64 m_nSimulatedTickCount;
-		uint64 m_nAnimatedTickCount;
-		int m_nAttackerTickBase;
-		float m_flInterpolationAmountFrac;
-		Vector m_vecRenderOrigin;
-		QAngle m_angRenderAngles;
-		int m_nSequence;
-		float m_flCycle;
-		AnimLayerRecord m_AnimationLayer[MAX_LAYER_RECORDS];
-		float m_flPoseParameters[MAXSTUDIOPOSEPARAM];
-		float m_flEncodedControllers[MAXSTUDIOBONECTRLS];
-
-		// Bone positions/angles from cached bone matrix (filled at record time)
-		Vector m_bonePositions[MAXSTUDIOBONES];
-		QAngle m_boneAngles[MAXSTUDIOBONES];
-		int m_nNumHitboxBones;
-		int m_hitboxBoneIndexes[MAXSTUDIOBONES];
-	};
-
-	using hitbox_track_t = CUtlCircularBuffer< HitboxRecord, MAX_HISTORY_HITBOX_RECORDS >;
-	hitbox_track_t* m_HitboxTrack[MAX_PLAYERS + 1];
 
 	QAngle m_angRenderAngles;
 	bool m_bIsInsideLagCompensationContext;
@@ -468,16 +394,9 @@ private:
 	bool m_bHitMark;
 
   private:
-	void RestoreStateFromRecord( const HitboxRecord& record );
-	void ForceSetupBones( CStudioHdr* pHdr, Vector outPositions[MAXSTUDIOBONES], QAngle outAngles[MAXSTUDIOBONES], int& outNumBones, int outBoneMap[MAXSTUDIOBONES], const char* debugContext );
-	void ProcessDebugHitboxEvent( IGameEvent* event, float flDuration, float flTolerance, bool bShowOverlays, bool bShowPrediction, bool bShowServer, bool bShowPredictionComputed, bool bShowOnlyOnError );
-	void ProcessDebugBulletImpact( IGameEvent* event, float flDuration, float flTolerance, bool bShowBulletTraces );
 
   public:
-	void CaptureCurrentState( HitboxRecord& outRecord );
-	void CaptureBoneMatrix( CStudioHdr* pHdr, Vector outPositions[MAXSTUDIOBONES], QAngle outAngles[MAXSTUDIOBONES], int& outNumBones, int outBoneMap[MAXSTUDIOBONES] );
 
-	friend class CHudLagCompDebug;
 };
 
 C_CSPlayer* GetLocalOrInEyeCSPlayer( void );

@@ -51,7 +51,7 @@ public:
 #define ANIM_LAYER_CHECKACCESS	0x0010
 #define ANIM_LAYER_DYING		0x0020
 
-	CNetworkVar( int, m_fFlags );
+	int		m_fFlags;
 
 	bool	m_bSequenceFinished;
 	bool	m_bLooping;
@@ -481,7 +481,6 @@ public:
 	void InitStepHeightAdjust( void );
 	void SetIKGroundContactInfo( float minHeight, float maxHeight );
 	void UpdateStepOrigin( void );
-	virtual void ProcessMuzzleFlashEvent();
 
 protected:
 	float				m_flIKGroundContactTime;
@@ -542,7 +541,6 @@ public:
 	float		m_flPrevAnimTime;
 	float		m_flAnimTime;  // this is the point in time that the client will interpolate to position,angle,frame,etc.
 
-	CNetworkVar( uint64, m_nAnimatedTickCount ); // keep track how many times we animated this animation entity
 
 protected:
 	CStudioHdr			*m_pStudioHdr;

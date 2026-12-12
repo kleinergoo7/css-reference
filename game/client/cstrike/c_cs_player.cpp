@@ -94,59 +94,6 @@ ConVar cl_showhitboxes( "cl_showhitboxes", "0", FCVAR_CHEAT );
 ConVar cl_enable_hitmarks( "cl_enable_hitmarks", "1" );
 ConVar cl_enable_hitmarks_chat( "cl_enable_hitmarks_chat", "0" );
 
-ConVar cl_bullet_debugger_enable( "cl_bullet_debugger_enable",
-								  "0",
-								  FCVAR_ARCHIVE,
-								  "Master toggle for bullet debugging" );
-ConVar cl_bullet_debugger_show_hitboxes( "cl_bullet_debugger_show_hitboxes",
-										 "1",
-										 FCVAR_ARCHIVE,
-										 "Show hitboxes when firing (triggers bullet_player_hitboxes event)" );
-ConVar cl_bullet_debugger_show_prediction( "cl_bullet_debugger_show_prediction",
-										   "1",
-										   FCVAR_ARCHIVE,
-										   "Show client-predicted hitboxes" );
-ConVar cl_bullet_debugger_show_server( "cl_bullet_debugger_show_server", "1", FCVAR_ARCHIVE, "Show server hitboxes" );
-ConVar cl_bullet_debugger_show_prediction_computed( "cl_bullet_debugger_show_prediction_computed",
-													"1",
-													FCVAR_ARCHIVE,
-													"Show prediction-computed hitboxes (recomputed from predicted "
-													"vars)" );
-ConVar cl_bullet_debugger_show_traces( "cl_bullet_debugger_show_traces",
-									   "1",
-									   FCVAR_ARCHIVE,
-									   "Show bullet trace paths and hit player hitboxes" );
-ConVar cl_bullet_debugger_show_only_on_error( "cl_bullet_debugger_show_only_on_error",
-											  "0",
-											  FCVAR_ARCHIVE,
-											  "Only draw overlays when tolerance-exceeding mismatches detected" );
-ConVar cl_bullet_debugger_tolerance( "cl_bullet_debugger_tolerance",
-									 "2.0",
-									 FCVAR_ARCHIVE,
-									 "Distance tolerance for hit matching (units)" );
-ConVar cl_bullet_debugger_duration( "cl_bullet_debugger_duration",
-									"4.0",
-									FCVAR_ARCHIVE,
-									"Duration in seconds that debug overlays persist" );
-ConVar cl_bullet_debugger_shoot_position_rendering_trace("cl_bullet_debugger_shoot_position_rendering_trace", "0", FCVAR_ARCHIVE);
-
-ConVar cl_bullet_debugger_hitbox_color_server( "cl_bullet_debugger_hitbox_color_server", "0 255 255 127", FCVAR_ARCHIVE, "RGBA color for server hitbox overlays" );
-ConVar cl_bullet_debugger_hitbox_color_server_computed( "cl_bullet_debugger_hitbox_color_server_computed", "255 165 0 127", FCVAR_ARCHIVE, "RGBA color for server computed hitbox overlays" );
-ConVar cl_bullet_debugger_hitbox_color_prediction( "cl_bullet_debugger_hitbox_color_prediction", "0 255 0 127", FCVAR_ARCHIVE, "RGBA color for prediction overlays" );
-ConVar cl_bullet_debugger_hitbox_color_prediction_computed( "cl_bullet_debugger_hitbox_color_prediction_computed", "128 0 255 127", FCVAR_ARCHIVE, "RGBA color for prediction computed overlays" );
-ConVar cl_bullet_debugger_hitbox_color_match( "cl_bullet_debugger_hitbox_color_match", "255 255 255 127", FCVAR_ARCHIVE, "RGBA color when all states match" );
-
-// Bullet trace colors
-ConVar cl_bullet_debugger_trace_color_server( "cl_bullet_debugger_trace_color_server", "0 0 255 127", FCVAR_ARCHIVE, "RGBA color for server bullet trace" );
-ConVar cl_bullet_debugger_trace_color_prediction( "cl_bullet_debugger_trace_color_prediction", "0 255 0 127", FCVAR_ARCHIVE, "RGBA color for prediction bullet trace" );
-
-static Color ParseDebugColor( ConVar& cv )
-{
-    int r = 0, g = 0, b = 0, a = 255;
-    sscanf( cv.GetString(), "%d %d %d %d", &r, &g, &b, &a );
-    return Color( r, g, b, a );
-}
-
 ConVar cl_left_hand_ik( "cl_left_hand_ik", "0", 0, "Attach player's left hand to rifle with IK." );
 
 ConVar cl_ragdoll_physics_enable( "cl_ragdoll_physics_enable", "1", 0, "Enable/disable ragdoll physics." );
@@ -321,18 +268,20 @@ void C_CSRagdoll::Interp_Copy( C_BaseAnimatingOverlay *pSourceEntity )
 	if ( !pSourceEntity )
 		return;
 
+	VarMapping_t *pSrc = pSourceEntity->GetVarMapping();
+	VarMapping_t *pDest = GetVarMapping();
+
 	// Find all the VarMapEntry_t's that represent the same variable.
-	for ( int i = 0; i < pSourceEntity->m_InterpolatedVariableList.variables.Count(); i++ )
+	for ( int i = 0; i < pDest->m_Entries.Count(); i++ )
 	{
-		auto&& pSrc = pSourceEntity->m_InterpolatedVariableList.variables[i];
-
-		for ( int j = 0; j < m_InterpolatedVariableList.variables.Count(); j++ )
+		VarMapEntry_t *pDestEntry = &pDest->m_Entries[i];
+		for ( int j=0; j < pSrc->m_Entries.Count(); j++ )
 		{
-			auto&& pDst = m_InterpolatedVariableList.variables[j];
-
-			if ( pDst->DebugName() == pSrc->DebugName() )
+			VarMapEntry_t *pSrcEntry = &pSrc->m_Entries[j];
+			if ( !Q_strcmp( pSrcEntry->watcher->GetDebugName(),
+				pDestEntry->watcher->GetDebugName() ) )
 			{
-				pDst->Copy( pSrc );
+				pDestEntry->watcher->Copy( pSrcEntry->watcher );
 				break;
 			}
 		}
@@ -789,14 +738,12 @@ END_RECV_TABLE()
 
 
 C_CSPlayer::C_CSPlayer() :
-	m_iv_angEyeAngles( "C_CSPlayer::m_iv_angEyeAngles", &m_angEyeAngles, CIVLatchType::SIMULATION ),
-	m_iv_angRenderAngles( "C_CSPlayer::m_iv_angRenderAngles", &m_angRenderAngles, CIVLatchType::SIMULATION )
+	m_iv_angEyeAngles( "C_CSPlayer::m_iv_angEyeAngles" )
 {
 	m_angEyeAngles.Init();
 	m_angRenderAngles.Init();
 
-	AddVar( &m_iv_angEyeAngles );
-	AddVar( &m_iv_angRenderAngles );
+	AddVar( &m_angEyeAngles, &m_iv_angEyeAngles, LATCH_SIMULATION_VAR );
 
 	m_iLastAddonBits = m_iAddonBits = 0;
 	m_iLastPrimaryAddon = m_iLastSecondaryAddon = WEAPON_NONE;
@@ -829,10 +776,6 @@ C_CSPlayer::C_CSPlayer() :
 	m_flHitMarkerDisplayCurrentTime = 0.0f;
 	m_bHitMark = false;
 
-	for ( int i = 0; i <= MAX_PLAYERS; i++ )
-	{
-		m_HitboxTrack[i] = new hitbox_track_t;
-	}
 }
 
 
@@ -842,11 +785,6 @@ C_CSPlayer::~C_CSPlayer()
 
 	ReleaseFlashlight();
 
-	for ( int i = 0; i <= MAX_PLAYERS; i++ )
-	{
-		delete m_HitboxTrack[i];
-		m_HitboxTrack[i] = NULL;
-	}
 }
 
 
@@ -1406,87 +1344,15 @@ void C_CSPlayer::PostDataUpdate( DataUpdateType_t updateType )
 // Purpose:
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool C_CSPlayer::Interpolate( size_t nAmountOfTicks, float flInterpolationAmountFrac )
+bool C_CSPlayer::Interpolate( float currentTime )
 {
-	if ( !BaseClass::Interpolate( nAmountOfTicks, flInterpolationAmountFrac ) )
+	if ( !BaseClass::Interpolate( currentTime ) )
 		return false;
 
 	if ( CSGameRules()->IsFreezePeriod() )
 	{
 		// don't interpolate players position during freeze period
 		SetAbsOrigin( GetNetworkOrigin() );
-	}
-
-	// Shoot position rendering trace comparison
-	if ( cl_bullet_debugger_shoot_position_rendering_trace.GetInt() > 0 && cl_bullet_debugger_enable.GetBool() )
-	{
-		auto vecRenderedShootingPosition = Weapon_ShootPosition();
-
-		float flDuration = cl_bullet_debugger_duration.GetFloat();
-		for ( int i = 0; i < m_BulletShootPositionTrack.m_nFilled; i++ )
-		{
-			ShootPositionRecord* rec = m_BulletShootPositionTrack.Get( i );
-			if ( rec && !rec->m_bDrawn )
-			{
-				QAngle viewAngles;
-				engine->GetViewAngles( viewAngles );
-				Vector forward;
-				AngleVectors( viewAngles, &forward );
-
-				Vector boxSize( 2.f );
-				Vector boxOffset = forward * 256.f;
-
-				DrawBullet( rec->m_vecFirePosition,
-							vecRenderedShootingPosition,
-							-boxSize,
-							boxSize,
-							viewAngles,
-							255,
-							0,
-							0,
-							255,
-							flDuration );
-				DrawBullet( rec->m_vecFirePosition,
-							rec->m_vecFirePosition + boxOffset,
-							-boxSize,
-							boxSize,
-							viewAngles,
-							0,
-							0,
-							255,
-							255,
-							flDuration );
-				DrawBullet( vecRenderedShootingPosition,
-							vecRenderedShootingPosition + boxOffset,
-							-boxSize,
-							boxSize,
-							viewAngles,
-							0,
-							255,
-							0,
-							255,
-							flDuration );
-				char bufPos[256];
-				V_sprintf_safe( bufPos,
-								"Shoot pos: diff=%.3f pred=%.3f,%.3f,%.3f render=%.3f,%.3f,%.3f",
-								rec->m_vecFirePosition.DistTo( vecRenderedShootingPosition ),
-								rec->m_vecFirePosition.x,
-								rec->m_vecFirePosition.y,
-								rec->m_vecFirePosition.z,
-								vecRenderedShootingPosition.x,
-								vecRenderedShootingPosition.y,
-								vecRenderedShootingPosition.z );
-				NDebugOverlay::EntityTextAtPosition( vecRenderedShootingPosition + boxOffset,
-													 0,
-													 bufPos,
-													 flDuration,
-													 255,
-													 255,
-													 255,
-													 255 );
-				rec->m_bDrawn = true;
-			}
-		}
 	}
 
 	return true;
@@ -1500,6 +1366,48 @@ int	C_CSPlayer::GetMaxHealth() const
 //-----------------------------------------------------------------------------
 // Purpose: Return the local player, or the player being spectated in-eye
 //-----------------------------------------------------------------------------
+void C_CSPlayer::FireGameEvent( IGameEvent* event )
+{
+	BaseClass::FireGameEvent( event );
+
+	// Hitmarks always work regardless of debug mode
+	if ( cl_enable_hitmarks.GetBool() && FStrEq( event->GetName(), "player_hurt" ) )
+	{
+		const int index = event->GetInt( "attacker" );
+		if ( index == GetUserID() && IsLocalPlayer() )
+		{
+			const auto playerUserID = event->GetInt( "userid" );
+			const auto player		= ( C_CSPlayer* )UTIL_PlayerByUserId( playerUserID );
+			if ( player && !player->IsLocalPlayer() )
+			{
+				m_bHitMark			= true;
+				auto health_damages = event->GetInt( "dmg_health" );
+				auto armor_damages	= event->GetInt( "dmg_armor" );
+				CLocalPlayerFilter filter;
+				EmitSound( filter, GetSoundSourceIndex(), "Player.Hitmark" );
+				CHudChat* hudChat = ( CHudChat* )GET_HUDELEMENT( CHudChat );
+				if ( hudChat && cl_enable_hitmarks_chat.GetBool() )
+				{
+					hudChat->Printf( CHAT_FILTER_NONE,
+									 "\7FFFFFF\x7"
+									 "FF00FF%s\x7"
+									 "FFFFFF => \x7"
+									 "FF0000%i HP \7FFFFFF& \x7"
+									 "00FFFF %i AP "
+									 "\7FFFFFF(\7FF0000-%i HP \7FFFFFF& \x7"
+									 "00FFFF-%i AP\7FFFFFF)",
+									 player->GetPlayerName(),
+									 event->GetInt( "health" ),
+									 event->GetInt( "armor" ),
+									 health_damages,
+									 armor_damages );
+				}
+			}
+		}
+	}
+
+}
+
 C_CSPlayer* GetLocalOrInEyeCSPlayer( void )
 {
 	C_CSPlayer *player = C_CSPlayer::GetLocalCSPlayer();
@@ -1810,7 +1718,7 @@ void C_CSPlayer::UpdateClientSideAnimation()
 	if ( GetSequence() != -1 )
 	{
 		// latch old values
-		OnLatchInterpolatedVariables( CIVLatchType::ANIMATION );
+		OnLatchInterpolatedVariables( LATCH_ANIMATION_VAR );
 	}
 }
 
@@ -2251,713 +2159,6 @@ void C_CSPlayer::FireEvent( const Vector& origin, const QAngle& angles, int even
 		BaseClass::FireEvent( origin, angles, event, options );
 }
 
-void C_CSPlayer::CaptureCurrentState( HitboxRecord& outRecord )
-{
-	outRecord.m_vecRenderOrigin = GetRenderOrigin();
-	outRecord.m_angRenderAngles = GetRenderAngles();
-	outRecord.m_nSequence		= GetSequence();
-	outRecord.m_flCycle			= GetCycle();
-
-	CStudioHdr* pHdr = GetModelPtr();
-	if ( pHdr )
-	{
-		GetPoseParameters( pHdr, outRecord.m_flPoseParameters );
-		GetBoneControllers( outRecord.m_flEncodedControllers );
-	}
-
-	for ( int i = 0; i < GetNumAnimOverlays(); i++ )
-	{
-		CAnimationLayer* layer = GetAnimOverlay( i );
-		if ( layer )
-		{
-			outRecord.m_AnimationLayer[i].m_flCycle	  = layer->m_flCycle;
-			outRecord.m_AnimationLayer[i].m_nOrder	  = layer->m_nOrder;
-			outRecord.m_AnimationLayer[i].m_nSequence = layer->m_nSequence;
-			outRecord.m_AnimationLayer[i].m_flWeight  = layer->m_flWeight;
-			outRecord.m_AnimationLayer[i].m_fFlags	  = layer->m_fFlags;
-		}
-	}
-}
-
-void C_CSPlayer::RestoreStateFromRecord( const HitboxRecord& record )
-{
-	SetSequence( record.m_nSequence );
-	SetCycle( record.m_flCycle );
-	SetAbsOrigin( record.m_vecRenderOrigin );
-	m_angRenderAngles = record.m_angRenderAngles;
-
-	for ( int i = 0; i < MAXSTUDIOPOSEPARAM; i++ )
-	{
-		m_flPoseParameter[i] = record.m_flPoseParameters[i];
-	}
-	for ( int i = 0; i < MAXSTUDIOBONECTRLS; i++ )
-	{
-		m_flEncodedController[i] = record.m_flEncodedControllers[i];
-	}
-	for ( int i = 0; i < GetNumAnimOverlays(); i++ )
-	{
-		CAnimationLayer* layer = GetAnimOverlay( i );
-		if ( layer )
-		{
-			layer->m_flCycle   = record.m_AnimationLayer[i].m_flCycle;
-			layer->m_nOrder	   = record.m_AnimationLayer[i].m_nOrder;
-			layer->m_nSequence = record.m_AnimationLayer[i].m_nSequence;
-			layer->m_flWeight  = record.m_AnimationLayer[i].m_flWeight;
-			layer->m_fFlags	   = record.m_AnimationLayer[i].m_fFlags;
-		}
-	}
-}
-
-void C_CSPlayer::CaptureBoneMatrix( CStudioHdr* pHdr,
-									Vector outPositions[MAXSTUDIOBONES],
-									QAngle outAngles[MAXSTUDIOBONES],
-									int& outNumBones,
-									int outBoneMap[MAXSTUDIOBONES] )
-{
-	if ( !pHdr )
-	{
-		outNumBones = 0;
-		return;
-	}
-
-	mstudiohitboxset_t* set = pHdr->pHitboxSet( m_nHitboxSet );
-	if ( !set )
-	{
-		outNumBones = 0;
-		return;
-	}
-
-	outNumBones = 0;
-	for ( int i = 0; i < set->numhitboxes; i++ )
-	{
-		mstudiobbox_t* pbox = set->pHitbox( i );
-		int boneIdx			= pbox->bone;
-
-		bool found = false;
-		for ( int j = 0; j < outNumBones; j++ )
-		{
-			if ( outBoneMap[j] == boneIdx )
-			{
-				found = true;
-				break;
-			}
-		}
-		if ( !found && boneIdx >= 0 && boneIdx < MAXSTUDIOBONES )
-		{
-			GetBonePosition( boneIdx, outPositions[outNumBones], outAngles[outNumBones] );
-			outBoneMap[outNumBones] = boneIdx;
-			outNumBones++;
-		}
-	}
-}
-
-void C_CSPlayer::ForceSetupBones( CStudioHdr* pHdr,
-								  Vector outPositions[MAXSTUDIOBONES],
-								  QAngle outAngles[MAXSTUDIOBONES],
-								  int& outNumBones,
-								  int outBoneMap[MAXSTUDIOBONES],
-								  const char* debugContext )
-{
-	PushEnableAbsRecomputations( true );
-	PushAllowBoneAccess( true, false, debugContext );
-	InvalidateBoneCache();
-	m_bForceSequenceTransitions = true;
-	SetupBones( NULL, -1, BONE_USED_BY_ANYTHING, gpGlobals->curtime );
-	m_bForceSequenceTransitions = false;
-	if ( outPositions && outAngles )
-		CaptureBoneMatrix( pHdr, outPositions, outAngles, outNumBones, outBoneMap );
-	PopBoneAccess( debugContext );
-	PopEnableAbsRecomputations();
-}
-
-void C_CSPlayer::FireGameEvent( IGameEvent* event )
-{
-	BaseClass::FireGameEvent( event );
-
-	// Hitmarks always work regardless of debug mode
-	if ( cl_enable_hitmarks.GetBool() && FStrEq( event->GetName(), "player_hurt" ) )
-	{
-		const int index = event->GetInt( "attacker" );
-		if ( index == GetUserID() && IsLocalPlayer() )
-		{
-			const auto playerUserID = event->GetInt( "userid" );
-			const auto player		= ( C_CSPlayer* )UTIL_PlayerByUserId( playerUserID );
-			if ( player && !player->IsLocalPlayer() )
-			{
-				m_bHitMark			= true;
-				auto health_damages = event->GetInt( "dmg_health" );
-				auto armor_damages	= event->GetInt( "dmg_armor" );
-				CLocalPlayerFilter filter;
-				EmitSound( filter, GetSoundSourceIndex(), "Player.Hitmark" );
-				CHudChat* hudChat = ( CHudChat* )GET_HUDELEMENT( CHudChat );
-				if ( hudChat && cl_enable_hitmarks_chat.GetBool() )
-				{
-					hudChat->Printf( CHAT_FILTER_NONE,
-									 "\7FFFFFF\x7"
-									 "FF00FF%s\x7"
-									 "FFFFFF => \x7"
-									 "FF0000%i HP \7FFFFFF& \x7"
-									 "00FFFF %i AP "
-									 "\7FFFFFF(\7FF0000-%i HP \7FFFFFF& \x7"
-									 "00FFFF-%i AP\7FFFFFF)",
-									 player->GetPlayerName(),
-									 event->GetInt( "health" ),
-									 event->GetInt( "armor" ),
-									 health_damages,
-									 armor_damages );
-				}
-			}
-		}
-	}
-
-	if ( FStrEq( event->GetName(), "bullet_player_hitboxes" ) || FStrEq( event->GetName(), "bullet_hit_player" ) )
-	{
-		if ( !cl_bullet_debugger_enable.GetBool() )
-		{
-			return;
-		}
-
-		ProcessDebugHitboxEvent( event,
-								 cl_bullet_debugger_duration.GetFloat(),
-								 cl_bullet_debugger_tolerance.GetFloat(),
-								 cl_bullet_debugger_show_hitboxes.GetBool() || cl_bullet_debugger_show_traces.GetBool(),
-								 cl_bullet_debugger_show_prediction.GetBool(),
-								 cl_bullet_debugger_show_server.GetBool(),
-								 cl_bullet_debugger_show_prediction_computed.GetBool(),
-								 cl_bullet_debugger_show_only_on_error.GetBool() );
-	}
-	else if ( FStrEq( event->GetName(), "bullet_impact" ) )
-	{
-		if ( !cl_bullet_debugger_enable.GetBool() )
-		{
-			return;
-		}
-
-		ProcessDebugBulletImpact( event,
-								  cl_bullet_debugger_duration.GetFloat(),
-								  cl_bullet_debugger_tolerance.GetFloat(),
-								  cl_bullet_debugger_show_traces.GetBool() );
-	}
-}
-
-void C_CSPlayer::ProcessDebugHitboxEvent( IGameEvent* event,
-										  float flDuration,
-										  float flTolerance,
-										  bool bShowOverlays,
-										  bool bShowPrediction,
-										  bool bShowServer,
-										  bool bShowPredictionComputed,
-										  bool bShowOnlyOnError )
-{
-	MDLCACHE_CRITICAL_SECTION();
-
-	const int index = event->GetInt( "userid" );
-	if ( index != GetUserID() || !IsLocalPlayer() )
-	{
-		return;
-	}
-
-	const auto playerIndex = event->GetInt( "player_index" );
-	const auto player	   = ( C_CSPlayer* )UTIL_PlayerByIndex( playerIndex );
-	if ( !player || player->IsLocalPlayer() )
-	{
-		return;
-	}
-
-	const auto nAttackerTickBase = event->GetInt( "tickbase" );
-	const auto pStudioHdr		 = player->GetModelPtr();
-	const auto numhitboxes		 = event->GetInt( "num_hitboxes" );
-
-	QAngle angles[MAXSTUDIOBONES];
-	Vector positions[MAXSTUDIOBONES];
-
-	player->m_bIsInsideLagCompensationContext = true;
-
-	AssertFatal( numhitboxes == pStudioHdr->pHitboxSet( player->m_nHitboxSet )->numhitboxes );
-
-	for ( int i = 0; i < numhitboxes; i++ )
-	{
-		char buffer[256];
-		V_sprintf_safe( buffer, "hitbox_index_%i", i );
-		const auto hitboxIndex = event->GetInt( buffer );
-		V_sprintf_safe( buffer, "hitbox_position_x_%i", i );
-		positions[hitboxIndex].x = event->GetFloat( buffer );
-		V_sprintf_safe( buffer, "hitbox_position_y_%i", i );
-		positions[hitboxIndex].y = event->GetFloat( buffer );
-		V_sprintf_safe( buffer, "hitbox_position_z_%i", i );
-		positions[hitboxIndex].z = event->GetFloat( buffer );
-		V_sprintf_safe( buffer, "hitbox_angle_x_%i", i );
-		angles[hitboxIndex].x = event->GetFloat( buffer );
-		V_sprintf_safe( buffer, "hitbox_angle_y_%i", i );
-		angles[hitboxIndex].y = event->GetFloat( buffer );
-		V_sprintf_safe( buffer, "hitbox_angle_z_%i", i );
-		angles[hitboxIndex].z = event->GetFloat( buffer );
-	}
-
-	// 1. Save current rendering state
-	HitboxRecord rndRecord;
-	player->CaptureCurrentState( rndRecord );
-
-	// 2. Restore player to server state (from event data)
-	player->SetSequence( event->GetInt( "sequence" ) );
-	player->SetCycle( event->GetFloat( "cycle" ) );
-	player->SetAbsOrigin( Vector( event->GetFloat( "position_x" ),
-								  event->GetFloat( "position_y" ),
-								  event->GetFloat( "position_z" ) ) );
-	player->m_angRenderAngles = QAngle( event->GetFloat( "angle_x" ),
-										event->GetFloat( "angle_y" ),
-										event->GetFloat( "angle_z" ) );
-
-	const auto numposeparams = event->GetInt( "num_poseparams" );
-	AssertFatal( numposeparams == pStudioHdr->GetNumPoseParameters() );
-	for ( int i = 0; i < numposeparams; i++ )
-	{
-		char buffer[256];
-		V_sprintf_safe( buffer, "pose_param_%i", i );
-		player->m_flPoseParameter[i] = event->GetFloat( buffer );
-	}
-
-	const auto numbonecontrollers = event->GetInt( "num_bonecontrollers" );
-	AssertFatal( numbonecontrollers == pStudioHdr->GetNumBoneControllers() );
-	for ( int i = 0; i < numbonecontrollers; i++ )
-	{
-		char buffer[256];
-		V_sprintf_safe( buffer, "bone_controller_%i", i );
-		player->m_flEncodedController[i] = event->GetFloat( buffer );
-	}
-
-	auto numanimoverlays = event->GetInt( "num_anim_overlays" );
-	AssertFatal( numanimoverlays == player->GetNumAnimOverlays() );
-	for ( int i = 0; i < numanimoverlays; i++ )
-	{
-		auto animOverlay = player->GetAnimOverlay( i );
-		char buffer[256];
-		V_sprintf_safe( buffer, "anim_overlay_cycle_%i", i );
-		animOverlay->m_flCycle = event->GetFloat( buffer );
-		V_sprintf_safe( buffer, "anim_overlay_sequence_%i", i );
-		animOverlay->m_nSequence = event->GetInt( buffer );
-		V_sprintf_safe( buffer, "anim_overlay_weight_%i", i );
-		animOverlay->m_flWeight = event->GetFloat( buffer );
-		V_sprintf_safe( buffer, "anim_overlay_order_%i", i );
-		animOverlay->m_nOrder = event->GetInt( buffer );
-		V_sprintf_safe( buffer, "anim_overlay_flags_%i", i );
-		animOverlay->m_fFlags = event->GetInt( buffer );
-	}
-
-	// 3. Capture Server state + bones from event
-	HitboxRecord srvRecord;
-	player->CaptureCurrentState( srvRecord );
-	int nSrvBones = 0;
-	int srvBoneMap[MAXSTUDIOBONES];
-	for ( int i = 0; i < numhitboxes; i++ )
-	{
-		char buffer[256];
-		V_sprintf_safe( buffer, "hitbox_index_%i", i );
-		int boneIdx = event->GetInt( buffer );
-		bool found	= false;
-		for ( int j = 0; j < nSrvBones; j++ )
-		{
-			if ( srvBoneMap[j] == boneIdx )
-			{
-				found = true;
-				break;
-			}
-		}
-		if ( !found && boneIdx >= 0 && boneIdx < MAXSTUDIOBONES )
-		{
-			srvRecord.m_bonePositions[nSrvBones] = positions[boneIdx];
-			srvRecord.m_boneAngles[nSrvBones]	 = angles[boneIdx];
-			srvBoneMap[nSrvBones]				 = boneIdx;
-			nSrvBones++;
-		}
-	}
-
-	// 4. SetupBones with server state → Server Computed bone matrix
-	Vector srvComputedBones[MAXSTUDIOBONES];
-	QAngle srvComputedBoneAngles[MAXSTUDIOBONES];
-	int nSrvComputedBones = 0;
-	int srvComputedBoneMap[MAXSTUDIOBONES];
-	player->ForceSetupBones( pStudioHdr,
-							 srvComputedBones,
-							 srvComputedBoneAngles,
-							 nSrvComputedBones,
-							 srvComputedBoneMap,
-							 "Server computed" );
-
-	// Find prediction record
-	HitboxRecord* pRecord  = nullptr;
-	auto lookupPlayerIndex = player->index;
-	for ( int i = 0; i < MAX_HISTORY_HITBOX_RECORDS; i++ )
-	{
-		pRecord = m_HitboxTrack[lookupPlayerIndex]->Get( i );
-		if ( pRecord && ( pRecord->m_nAttackerTickBase == nAttackerTickBase ) )
-		{
-			break;
-		}
-	}
-
-	// 5. Restore prediction state
-	bool bHasPred = ( pRecord != nullptr );
-	if ( bHasPred )
-	{
-		player->RestoreStateFromRecord( *pRecord );
-	}
-
-	// 6. Get Prediction bone matrix from HitboxRecord (pre-captured in FX_FireBullets)
-	Vector predBones[MAXSTUDIOBONES];
-	QAngle predBoneAngles[MAXSTUDIOBONES];
-	int nPredBones = 0;
-	int predBoneMap[MAXSTUDIOBONES];
-	if ( bHasPred )
-	{
-		for ( int i = 0; i < nSrvBones; i++ )
-		{
-			int boneIdx = srvBoneMap[i];
-			// Find this bone in the record's bone map
-			int slot = -1;
-			for ( int j = 0; j < pRecord->m_nNumHitboxBones; j++ )
-			{
-				if ( pRecord->m_hitboxBoneIndexes[j] == boneIdx )
-				{
-					slot = j;
-					break;
-				}
-			}
-			if ( slot >= 0 )
-			{
-				predBones[i]	  = pRecord->m_bonePositions[slot];
-				predBoneAngles[i] = pRecord->m_boneAngles[slot];
-				predBoneMap[i]	  = boneIdx;
-				nPredBones++;
-			}
-		}
-	}
-
-	// 7. SetupBones with prediction state → Prediction Computed bone matrix
-	Vector predComputedBones[MAXSTUDIOBONES];
-	QAngle predComputedBoneAngles[MAXSTUDIOBONES];
-	int nPredComputedBones = 0;
-	int predComputedBoneMap[MAXSTUDIOBONES];
-	if ( bHasPred )
-	{
-		player->ForceSetupBones( pStudioHdr,
-								 predComputedBones,
-								 predComputedBoneAngles,
-								 nPredComputedBones,
-								 predComputedBoneMap,
-								 "Prediction computed" );
-	}
-
-	// 8. Restore rendering state
-	player->RestoreStateFromRecord( rndRecord );
-	player->ForceSetupBones( pStudioHdr, NULL, NULL, nSrvComputedBones, srvComputedBoneMap, "Rendering restore" );
-
-	// --- 5 Comparisons ---
-	bool bAnyMismatch					   = false;
-	int nSrvPredVarsDiffs				   = 0;
-	int nSrvPredBonesDiffs				   = 0;
-	int nSrvSrvComputedBonesDiffs		   = 0;
-	int nSrvPredComputedBonesDiffs		   = 0;
-	int nSrvComputedPredComputedBonesDiffs = 0;
-	CUtlVector< CUtlString > mismatchDetails;
-
-	auto AddDiff = [&]( const char* label, float a, float b, int& count )
-	{
-		if ( fabsf( a - b ) > flTolerance && fabsf( a - b ) > FLT_EPSILON )
-		{
-			char buf[256];
-			V_sprintf_safe( buf, "%s: %.4f != %.4f (diff %.4f)", label, a, b, fabsf( a - b ) );
-			mismatchDetails.AddToTail( CUtlString( buf ) );
-			count++;
-			bAnyMismatch = true;
-		}
-	};
-
-	auto AddDiffInt = [&]( const char* label, int a, int b, int& count )
-	{
-		if ( a != b )
-		{
-			char buf[256];
-			V_sprintf_safe( buf, "%s: %i != %i", label, a, b );
-			mismatchDetails.AddToTail( CUtlString( buf ) );
-			count++;
-			bAnyMismatch = true;
-		}
-	};
-
-	auto CompareBoneMatrices = [&]( const char* label, const Vector* a, const Vector* b, int nBones, const int* boneMap, int& count )
-	{
-		for ( int i = 0; i < nBones; i++ )
-		{
-			float diff = VectorLength( a[i] - b[i] );
-			if ( diff > flTolerance && diff > FLT_EPSILON )
-			{
-				char buf[256];
-				V_sprintf_safe( buf, "%s bone[%d]: diff %.4f", label, boneMap[i], diff );
-				mismatchDetails.AddToTail( CUtlString( buf ) );
-				count++;
-				bAnyMismatch = true;
-			}
-		}
-	};
-
-	// 1) SRV raw vars vs PRED raw vars
-	if ( bHasPred )
-	{
-		AddDiff( "SRV vs PRED pos",
-				 VectorLength( srvRecord.m_vecRenderOrigin - pRecord->m_vecRenderOrigin ),
-				 0.f,
-				 nSrvPredVarsDiffs );
-		AddDiff( "SRV vs PRED ang",
-				 sqrtf( ( srvRecord.m_angRenderAngles.x - pRecord->m_angRenderAngles.x )
-						  * ( srvRecord.m_angRenderAngles.x - pRecord->m_angRenderAngles.x )
-						+ ( srvRecord.m_angRenderAngles.y - pRecord->m_angRenderAngles.y )
-							* ( srvRecord.m_angRenderAngles.y - pRecord->m_angRenderAngles.y )
-						+ ( srvRecord.m_angRenderAngles.z - pRecord->m_angRenderAngles.z )
-							* ( srvRecord.m_angRenderAngles.z - pRecord->m_angRenderAngles.z ) ),
-				 0.f,
-				 nSrvPredVarsDiffs );
-		AddDiff( "SRV vs PRED cycle", srvRecord.m_flCycle, pRecord->m_flCycle, nSrvPredVarsDiffs );
-		AddDiffInt( "SRV vs PRED seq", srvRecord.m_nSequence, pRecord->m_nSequence, nSrvPredVarsDiffs );
-		for ( int i = 0; i < pStudioHdr->GetNumPoseParameters(); i++ )
-		{
-			AddDiff( "SRV vs PRED pp",
-					 srvRecord.m_flPoseParameters[i],
-					 pRecord->m_flPoseParameters[i],
-					 nSrvPredVarsDiffs );
-		}
-		for ( int i = 0; i < pStudioHdr->GetNumBoneControllers(); i++ )
-		{
-			AddDiff( "SRV vs PRED bc",
-					 srvRecord.m_flEncodedControllers[i],
-					 pRecord->m_flEncodedControllers[i],
-					 nSrvPredVarsDiffs );
-		}
-		for ( int i = 0; i < player->GetNumAnimOverlays(); i++ )
-		{
-			AddDiff( "SRV vs PRED ov cyc",
-					 srvRecord.m_AnimationLayer[i].m_flCycle,
-					 pRecord->m_AnimationLayer[i].m_flCycle,
-					 nSrvPredVarsDiffs );
-			AddDiffInt( "SRV vs PRED ov seq",
-						srvRecord.m_AnimationLayer[i].m_nSequence,
-						pRecord->m_AnimationLayer[i].m_nSequence,
-						nSrvPredVarsDiffs );
-		}
-	}
-
-	// 2) SRV bones (event) vs PRED bones (HitboxRecord)
-	if ( bHasPred )
-	{
-		CompareBoneMatrices( "SRV vs PRED:", srvRecord.m_bonePositions, predBones, nSrvBones, srvBoneMap, nSrvPredBonesDiffs );
-	}
-
-	// 3) SRV bones (event) vs SRV Computed bones
-	CompareBoneMatrices( "SRV vs SRV computed:", srvRecord.m_bonePositions, srvComputedBones, nSrvBones, srvBoneMap, nSrvSrvComputedBonesDiffs );
-
-	// 4) SRV bones (event) vs PRED Computed bones
-	if ( bHasPred )
-	{
-		CompareBoneMatrices( "SRV vs PRED computed:", srvRecord.m_bonePositions,
-							 predComputedBones,
-							 nSrvBones,
-							 srvBoneMap,
-							 nSrvPredComputedBonesDiffs );
-	}
-
-	// 5) SRV Computed vs PRED Computed
-	if ( bHasPred )
-	{
-		CompareBoneMatrices( "SRV comp vs PRED comp:", srvComputedBones,
-							 predComputedBones,
-							 nSrvBones,
-							 srvBoneMap,
-							 nSrvComputedPredComputedBonesDiffs );
-	}
-
-	if ( bAnyMismatch )
-	{
-		std::string msg;
-		for ( int i = 0; i < mismatchDetails.Count(); i++ )
-		{
-			msg += std::string( "    " ) + mismatchDetails[i].Get() + '\n';
-			NDebugOverlay::EntityTextAtPosition( srvRecord.m_vecRenderOrigin,
-												 i,
-												 mismatchDetails[i].Get(),
-												 flDuration,
-												 255,
-												 0,
-												 0,
-												 255 );
-		}
-		ConMsg( "[%i]: Debugging player %s(%i):\n%s\n",
-				nAttackerTickBase,
-				player->GetPlayerName(),
-				lookupPlayerIndex,
-				msg.c_str() );
-	}
-
-	// Draw 3D overlays using pre-captured bone matrices (no redundant SetupBones calls)
-	if ( bShowOverlays )
-	{
-		Color colServer			= ParseDebugColor( cl_bullet_debugger_hitbox_color_server );
-		Color colServerComputed = ParseDebugColor( cl_bullet_debugger_hitbox_color_server_computed );
-		Color colPrediction		= ParseDebugColor( cl_bullet_debugger_hitbox_color_prediction );
-		Color colPredComputed	= ParseDebugColor( cl_bullet_debugger_hitbox_color_prediction_computed );
-		Color colMatch			= ParseDebugColor( cl_bullet_debugger_hitbox_color_match );
-
-		if ( bAnyMismatch )
-		{
-			if ( bShowServer )
-			{
-				player->DrawHitboxes( srvRecord.m_bonePositions,
-									  srvRecord.m_boneAngles,
-									  nSrvBones,
-									  srvBoneMap,
-									  flDuration,
-									  colServer );
-			}
-
-			if ( bShowServer )
-			{
-				player->DrawHitboxes( srvComputedBones,
-									  srvComputedBoneAngles,
-									  nSrvComputedBones,
-									  srvComputedBoneMap,
-									  flDuration,
-									  colServerComputed );
-			}
-
-			if ( bHasPred && bShowPrediction )
-			{
-				player->DrawHitboxes( predBones, predBoneAngles, nPredBones, predBoneMap, flDuration, colPrediction );
-			}
-
-			if ( bHasPred && bShowPredictionComputed )
-			{
-				player->DrawHitboxes( predComputedBones,
-									  predComputedBoneAngles,
-									  nPredComputedBones,
-									  predComputedBoneMap,
-									  flDuration,
-									  colPredComputed );
-			}
-
-			const Vector& headPos = positions[0];
-			char statusBuf[128];
-			V_sprintf_safe( statusBuf,
-							"MISMATCH (%d diffs)",
-							nSrvPredVarsDiffs + nSrvPredBonesDiffs + nSrvSrvComputedBonesDiffs
-							  + nSrvPredComputedBonesDiffs + nSrvComputedPredComputedBonesDiffs );
-			NDebugOverlay::EntityTextAtPosition( headPos, 0, statusBuf, flDuration, 255, 0, 0, 255 );
-		}
-		else if ( !bShowOnlyOnError )
-		{
-			player->DrawHitboxes( srvRecord.m_bonePositions,
-								  srvRecord.m_boneAngles,
-								  nSrvBones,
-								  srvBoneMap,
-								  flDuration,
-								  colMatch );
-			const Vector& headPos = positions[0];
-			NDebugOverlay::EntityTextAtPosition( headPos, 0, "MATCH", flDuration, 255, 255, 255, 255 );
-		}
-	}
-}
-
-void C_CSPlayer::ProcessDebugBulletImpact( IGameEvent* event,
-										   float flDuration,
-										   float flTolerance,
-										   bool bShowBulletTraces )
-{
-	if ( !bShowBulletTraces )
-	{
-		return;
-	}
-
-	const int index = event->GetInt( "userid" );
-	if ( index != GetUserID() || !IsLocalPlayer() )
-	{
-		return;
-	}
-
-	Vector srvSrc( event->GetFloat( "src_x" ), event->GetFloat( "src_y" ), event->GetFloat( "src_z" ) );
-	Vector srvDst( event->GetFloat( "dst_x" ), event->GetFloat( "dst_y" ), event->GetFloat( "dst_z" ) );
-	QAngle angSrc( event->GetFloat( "angle_x" ), event->GetFloat( "angle_y" ), event->GetFloat( "angle_z" ) );
-	float flBulletRadius = event->GetFloat( "radius" );
-	Vector mins( -flBulletRadius );
-	Vector maxs( flBulletRadius );
-	int srvTickbase = event->GetInt( "tickbase" );
-	int srvBullet	= event->GetInt( "bullet" );
-	int srvTraceIter = event->GetInt( "trace_iteration" );
-
-	BulletTraceRecord* pPredTrace = nullptr;
-	for ( int i = 0; i < m_BulletTraceTrack.m_nFilled; i++ )
-	{
-		BulletTraceRecord* rec = m_BulletTraceTrack.Get( i );
-		if ( rec && rec->m_nAttackerTickBase == srvTickbase && rec->m_nBullet == srvBullet && rec->m_nTraceIteration == srvTraceIter)
-		{
-			pPredTrace = rec;
-			break;
-		}
-	}
-
-	bool bTraceMatch = false;
-	if ( pPredTrace )
-	{
-		float srcDiff = VectorLength( srvSrc - pPredTrace->m_vecSrc );
-		float dstDiff = VectorLength( srvDst - pPredTrace->m_vecDst );
-		bTraceMatch	  = ( srcDiff <= flTolerance && dstDiff <= flTolerance );
-	}
-
-	Color colBulletServer	  = ParseDebugColor( cl_bullet_debugger_trace_color_server );
-	Color colBulletPrediction = ParseDebugColor( cl_bullet_debugger_trace_color_prediction );
-
-	if ( bTraceMatch )
-	{
-		Color colMatch = ParseDebugColor( cl_bullet_debugger_hitbox_color_match );
-		DrawBullet( srvSrc, srvDst, mins, maxs, angSrc, colMatch.r(), colMatch.g(), colMatch.b(), colMatch.a(), flDuration );
-		char buf[256];
-		V_sprintf_safe( buf,
-						"Bullet trace: MATCH (src diff: %f, dst diff: %f)",
-						pPredTrace ? VectorLength( srvSrc - pPredTrace->m_vecSrc ) : 0.f,
-						pPredTrace ? VectorLength( srvDst - pPredTrace->m_vecDst ) : 0.f );
-		NDebugOverlay::EntityTextAtPosition( srvDst, 0, buf, flDuration, 255, 255, 255, 255 );
-	}
-	else
-	{
-		DrawBullet( srvSrc,
-					srvDst,
-					mins,
-					maxs,
-					angSrc,
-					colBulletServer.r(),
-					colBulletServer.g(),
-					colBulletServer.b(),
-					colBulletServer.a(),
-					flDuration );
-		if ( pPredTrace )
-		{
-			DrawBullet( pPredTrace->m_vecSrc,
-						pPredTrace->m_vecDst,
-						pPredTrace->m_vecMins,
-						pPredTrace->m_vecMaxs,
-						angSrc,
-						colBulletPrediction.r(),
-						colBulletPrediction.g(),
-						colBulletPrediction.b(),
-						colBulletPrediction.a(),
-						flDuration );
-		}
-		char buf[256];
-		V_sprintf_safe( buf,
-						"Bullet trace: MISMATCH (src diff: %f, dst diff: %f)",
-						pPredTrace ? VectorLength( srvSrc - pPredTrace->m_vecSrc ) : -1.f,
-						pPredTrace ? VectorLength( srvDst - pPredTrace->m_vecDst ) : -1.f );
-		NDebugOverlay::EntityTextAtPosition( srvDst, 0, buf, flDuration, 255, 0, 0, 255 );
-	}
-}
-
 void C_CSPlayer::SetActivity( Activity eActivity )
 {
 	m_Activity = eActivity;
@@ -3066,22 +2267,7 @@ void C_CSPlayer::Simulate( void )
 	}
 }
 
-void C_CSPlayer::PostThink()
-{
-	// TODO_ENHANCED: These can't be predicted (yet)
-	m_iv_angEyeAngles.RestoreToLastKnownValue();
-	m_iv_angRenderAngles.RestoreToLastKnownValue();
 
-	for ( auto&& variable : m_InterpolatedVariableList.variables )
-	{
-		if ( variable->LatchType() == CIVLatchType::ANIMATION )
-		{
-			variable->RestoreToLastKnownValue();
-		}
-	}
-
-    BaseClass::PostThink();
-}
 
 
 void C_CSPlayer::ReleaseFlashlight( void )

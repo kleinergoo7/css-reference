@@ -2690,7 +2690,6 @@ void _Host_RunFrame_Server_Async( int numticks )
 
 	for ( int tick = 0; tick < numticks; tick++ )
 	{ 
-        g_ServerGlobalVariables.currenttick = tick;
 		g_ServerGlobalVariables.tickcount = sv.m_nTickCount;
 		g_ServerGlobalVariables.simTicksThisFrame = numticks - tick;
 		bool bFinalTick = ( tick == (numticks - 1) );
@@ -3061,8 +3060,8 @@ void _Host_RunFrame (float time)
 {
 	MDLCACHE_COARSE_LOCK_(g_pMDLCache);
 	static double host_remainder = 0.0f;
-	// tick count that always increase by one maximum per frame
-    bool shouldrender;
+	double prevremainder;
+	bool shouldrender;
 
 #if defined( RAD_TELEMETRY_ENABLED )
 	if( g_Telemetry.DemoTickEnd == ( uint32 )-1 )
@@ -3070,7 +3069,8 @@ void _Host_RunFrame (float time)
 		Cbuf_AddText( "quit\n" );
 	}
 #endif
-    int numticks;
+
+	int numticks;
 	{
 		// Profile scope specific to the top of this function, protect from setjmp() problems
 		VPROF( "_Host_RunFrame_Upto_MarkFrame" );
@@ -3111,6 +3111,11 @@ void _Host_RunFrame (float time)
 
 		shouldrender = !sv.IsDedicated();
 
+		// FIXME:  Could track remainder as fractional ticks instead of msec
+		prevremainder = host_remainder;
+		if ( prevremainder < 0 )
+			prevremainder = 0;
+
 	#if !defined(SWDS)
 		if ( !demoplayer->IsPlaybackPaused() )
 	#endif
@@ -3138,56 +3143,12 @@ void _Host_RunFrame (float time)
 			host_remainder -= numticks * host_state.interval_per_tick;
 		}
 
-        cl.GetClockDriftMgr().m_nNumberOfTicks = numticks;
-
 		host_nexttick = host_state.interval_per_tick - host_remainder;
 
 		g_pMDLCache->MarkFrame();
 	}
-#ifndef SWDS
-    const auto CalcInterpolationAmount = [&]()
-    {
-        // TODO_ENHANCED:
-        // This check permits to fix interpolation problems on the
-        // local player that valve has been (fucking finally)
-        // caring about on counter-strike 2.
-        //
-        // To recall the original issue, the
-        // problem that Valve cared about is that interpolation
-        // had some problems with interpolating the local
-        // player because the screen would never in the first
-        // place match the tick "screen", because interpolation
-        // amount could never reach 0.0 or 1.0
-        //
-        // Valve solution was to introduce bugs with lag
-        // compensating the local player and made the game worse,
-        // introducing a new way for cheaters to cheat even more
-        // on their games.
-        // I'm joking, but you can clearly see the outcome anyway.
-        //
-        // My solution is to simply set interpolation amount
-        // to 0.0 when a tick arrives.
-        //
-        // So when we shoot, we get the frame we shot with an
-        // interpolation amount at 0.0, perfectly aligned to user
-        // commands which is ideal for us.
-        //
-        // README_ENHANCED:
-        // Unfortunately, some players still notice it with low enough fps.
-        // This is a problem; we return then to lag compensating the local player.
-        // Two choices here:
-        //
-        // 1) For precision we might need to send camera position, that is proven to work.
-        // 2) Send interpolation_amount_frac so we calculate it server and in runcommand.
-        //
-		// Both works, but the first one requires validation,
-		// the second doesn't at the expense of some unprecisions due to floats.
-		// The first one is the easier route to avoid issues.
 
-        g_ClientGlobalVariables.interpolation_amount_frac = host_remainder / host_state.interval_per_tick;
-    };
-#endif
-    {
+	{
 		// Profile scope, protect from setjmp() problems
 		VPROF( "_Host_RunFrame" );
 		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "_Host_RunFrame" );
@@ -3204,57 +3165,11 @@ void _Host_RunFrame (float time)
 		g_HostTimes.EndFrameSegment( FRAME_SEGMENT_CMD_EXECUTE );
 
 		// Msg( "Running %i ticks (%f remainder) for frametime %f total %f tick %f delta %f\n", numticks, remainder, host_frametime, host_time );
-		g_ServerGlobalVariables.interpolation_amount_frac = 0.0f;
-		g_ServerGlobalVariables.next_interpolation_amount_frac = 0.0f;
-
+		g_ServerGlobalVariables.interpolation_amount = 0.0f;
 #ifndef SWDS
-		// g_ClientGlobalVariables.interpolation_amount_frac = 0.0f;
-        g_ClientGlobalVariables.next_interpolation_amount_frac = host_remainder / host_state.interval_per_tick;
+		g_ClientGlobalVariables.interpolation_amount = 0.0f;
+
 		cl.insimulation = true;
-
-		// TODO_ENHANCED:
-		// If we didn't receive an update, predict the next snapshot tickcount by increasing by one in order to have
-		// smooth interpolation
-		auto nTickInterpWindow = TIME_TO_TICKS( cl.GetClientInterpAmount() );
-
-		g_ClientGlobalVariables.predicted_snapshot_tickcount += numticks > 0 ? 1 : 0;
-
-		auto nCurrentTickDrift = g_ClientGlobalVariables.predicted_snapshot_tickcount - cl.m_nSnapshotTickCount;
-
-		// If we drifted too much from server snapshot tick count, set to latest tick count received and interp window.
-		if ( nCurrentTickDrift >= nTickInterpWindow )
-		{
-			g_ClientGlobalVariables.predicted_snapshot_tickcount = cl.m_nSnapshotTickCount;
-		}
-
-		static ConVar cl_debug_snapshot_tickcount( "cl_debug_snapshot_tickcount", "0" );
-
-		if ( cl_debug_snapshot_tickcount.GetBool() )
-		{
-			con_nprint_t np;
-			np.time_to_live		= 1.0;
-			np.index			= 0;
-			np.fixed_width_font = false;
-			np.color[0]			= 0.0;
-			np.color[1]			= 1.0;
-			np.color[2]			= 1.0;
-
-			char buffer[512];
-			V_sprintf_safe( buffer,
-							"sstc_drift=%lld | interp_aot=%i | sstc_pred=%lld | sstc_server=%lld",
-							nCurrentTickDrift,
-							nTickInterpWindow,
-							g_ClientGlobalVariables.predicted_snapshot_tickcount,
-							cl.m_nSnapshotTickCount );
-
-			Con_NXPrintf( &np, buffer );
-
-			if ( cl_debug_snapshot_tickcount.GetInt() >= 2 )
-			{
-				ConMsg( "%s\n", buffer );
-			}
-		}
-
 #endif
 
 		host_frameticks = numticks;
@@ -3283,25 +3198,9 @@ void _Host_RunFrame (float time)
 #endif
 			cl.m_tickRemainder = host_remainder;
 			g_ServerGlobalVariables.simTicksThisFrame = 1;
-            cl.SetFrameTime(host_frametime);
-#ifndef SWDS
-
-			// TODO_ENHANCED:
-			// Update the mouse as first so we can get the right viewangles while rendering.
-			// The mouse is always simulated for the current frame's time
-			// This makes updates smooth in every case
-			// continuous controllers affecting the view are also simulated this way
-			// but they have a cap applied by IN_SetSampleTime() so they are not also
-			// simulated during input gathering
-			g_ClientGlobalVariables.frametime = host_frametime;
-			CL_ExtraMovementUpdate( host_frametime );
-#endif
+			cl.SetFrameTime( host_frametime );
 			for ( int tick = 0; tick < numticks; tick++ )
-            {
-                g_ServerGlobalVariables.currenttick = tick;
-#ifndef SWDS
-                g_ClientGlobalVariables.currenttick = tick;
-#endif
+			{ 
 				// Emit an ETW event every simulation frame.
 				ETWSimFrameMark( sv.IsDedicated() );
 
@@ -3337,19 +3236,16 @@ void _Host_RunFrame (float time)
 				++host_tickcount;
 				++host_currentframetick;
 #ifndef SWDS
-                g_ClientGlobalVariables.tickcount = cl.GetClientTickCount();
+				g_ClientGlobalVariables.tickcount = cl.GetClientTickCount();
 
 				// Make sure state is correct
 				CL_CheckClientState();
 #endif
-
-				_Host_RunFrame_Input( host_frametime, bFinalTick );
-#ifndef SWDS
-				//---------------------------------------------------------
-				// Run prediction, (might) useful when fps is lower than tickrate.
-				//---------------------------------------------------------
-				// CL_RunPrediction( PREDICTION_NORMAL );
-#endif
+				//-------------------
+				// input processing
+				//-------------------
+				_Host_RunFrame_Input( prevremainder, bFinalTick );
+				prevremainder = 0;
 				//-------------------
 				//
 				// server operations
@@ -3360,7 +3256,6 @@ void _Host_RunFrame (float time)
 
 				// Additional networking ops for SPLITPACKET stuff (99.9% of the time this will be an empty list of work)
 				NET_SendQueuedPackets();
-
 				//-------------------
 				//
 				// client operations
@@ -3368,8 +3263,8 @@ void _Host_RunFrame (float time)
 				//-------------------
 #ifndef SWDS
 				if ( !sv.IsDedicated() )
-                {
-                    _Host_RunFrame_Client(bFinalTick);
+				{
+					_Host_RunFrame_Client( bFinalTick );
 				}
 
 				toolframework->Think( bFinalTick );
@@ -3404,12 +3299,6 @@ void _Host_RunFrame (float time)
 				g_pServerReplayContext->Think();
 			}
 #endif
-			if ( numticks == 0 )
-			{
-				// process any asynchronous network traffic (TCP), set net_time
-				NET_RunFrame( Plat_FloatTime() );
-				NET_ProcessSocket( NS_SERVER, &sv );
-			}
 
 #ifndef SWDS
 			// This is a hack to let timedemo pull messages from the queue faster than every 15 msec
@@ -3417,9 +3306,7 @@ void _Host_RunFrame (float time)
 			// as quickly as we can.
 			if ( numticks == 0 && ( demoplayer->IsPlayingTimeDemo() || demoplayer->IsSkipping() ) )
 			{
-				g_ServerGlobalVariables.currenttick = 0;
-                g_ClientGlobalVariables.currenttick = 0;
-                _Host_RunFrame_Client(true);
+				_Host_RunFrame_Client( true );
 			}
 
 			if ( !sv.IsDedicated() )
@@ -3427,28 +3314,33 @@ void _Host_RunFrame (float time)
 				tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "Host_SetClientInSimulation" );
 
 				// This causes cl.gettime() to return the true clock being used for rendering (tickcount * rate + remainder)
-                Host_SetClientInSimulation(false);
+				Host_SetClientInSimulation( false );
+				// Now allow for interpolation on client
+				g_ClientGlobalVariables.interpolation_amount = ( cl.m_tickRemainder / host_state.interval_per_tick );
 
-				CalcInterpolationAmount();
-
-    #if defined(REPLAY_ENABLED)
-                // Update client-side replay history manager - called here
-                // since interpolation_amount_frac is set
-                if ( g_pClientReplayContext && g_pClientReplayContext->IsInitialized() )
+#if defined( REPLAY_ENABLED )
+				// Update client-side replay history manager - called here since interpolation_amount is set
+				if ( g_pClientReplayContext && g_pClientReplayContext->IsInitialized() )
 				{
 					g_pClientReplayContext->Think();
 				}
-    #endif
-                //-------------------
-                // Run prediction if it hasn't been run yet
-                //-------------------
-                // If we haven't predicted/simulated the player
-                // (multiplayer with prediction enabled and
-                //  not a listen server with zero frame lag, then go ahead
-                //  and predict now
-                CL_RunPrediction( PREDICTION_NORMAL );
+#endif
+
+				//-------------------
+				// Run prediction if it hasn't been run yet
+				//-------------------
+				// If we haven't predicted/simulated the player (multiplayer with prediction enabled and
+				//  not a listen server with zero frame lag, then go ahead and predict now
+				CL_RunPrediction( PREDICTION_NORMAL );
 
 				CL_ApplyAddAngle();
+
+				// The mouse is always simulated for the current frame's time
+				// This makes updates smooth in every case
+				// continuous controllers affecting the view are also simulated this way
+				// but they have a cap applied by IN_SetSampleTime() so they are not also
+				// simulated during input gathering
+				CL_ExtraMouseUpdate( g_ClientGlobalVariables.frametime );
 			}
 #endif
 #if defined( REPLAY_ENABLED )
@@ -3468,38 +3360,31 @@ void _Host_RunFrame (float time)
 #ifndef SWDS
 		else
 		{
+			static int numticks_last_frame = 0;
+			static float host_remainder_last_frame = 0, prev_remainder_last_frame = 0, last_frame_time = 0;
+
 			int clientticks;
 			int serverticks;
 
-			clientticks = numticks;
-			cl.m_tickRemainder = host_remainder;
-			cl.SetFrameTime( host_frametime );
+			clientticks = numticks_last_frame;
+			cl.m_tickRemainder = host_remainder_last_frame;
+			cl.SetFrameTime( last_frame_time );
 			if ( g_ClientDLL )
 			{
-				g_ClientDLL->IN_SetSampleTime(host_frametime);
+				g_ClientDLL->IN_SetSampleTime(last_frame_time);
 			}
+
+			last_frame_time = host_frametime;
 
 			serverticks = numticks;
 			g_ClientGlobalVariables.simTicksThisFrame = clientticks;
 			g_ServerGlobalVariables.simTicksThisFrame = serverticks;
-			g_ServerGlobalVariables.tickcount		  = sv.m_nTickCount;
-
-			// TODO_ENHANCED:
-			// Update the mouse as first so we can get the right viewangles while rendering.
-			// The mouse is always simulated for the current frame's time
-			// This makes updates smooth in every case
-			// continuous controllers affecting the view are also simulated this way
-			// but they have a cap applied by IN_SetSampleTime() so they are not also
-			// simulated during input gathering
-			g_ClientGlobalVariables.frametime = host_frametime;
-			CL_ExtraMovementUpdate( g_ClientGlobalVariables.frametime );
+			g_ServerGlobalVariables.tickcount = sv.m_nTickCount;
 
 			// THREADED: Run Client
 			// -------------------
 			for ( int tick = 0; tick < clientticks; tick++ )
-            {
-                g_ServerGlobalVariables.currenttick = tick;
-                g_ClientGlobalVariables.currenttick = tick;
+			{ 
 				// process any asynchronous network traffic (TCP), set net_time
 				NET_RunFrame(  Plat_FloatTime() );
 
@@ -3509,7 +3394,7 @@ void _Host_RunFrame (float time)
 				// initialize networking for dedicated server after commandline & autoexec.cfg have been parsed
 				if ( NET_IsDedicated() && !NET_IsMultiplayer() )
 					NET_SetMutiplayer( true );
-                g_ClientGlobalVariables.tickcount = cl.GetClientTickCount();
+				g_ClientGlobalVariables.tickcount = cl.GetClientTickCount();
 
 				// Make sure state is correct
 				CL_CheckClientState();
@@ -3522,7 +3407,7 @@ void _Host_RunFrame (float time)
 				//-------------------
 				if ( !sv.IsDedicated() )
 				{
-                    _Host_RunFrame_Client(bFinalTick);
+					_Host_RunFrame_Client( bFinalTick );
 				}
 				toolframework->Think( bFinalTick );
 			}
@@ -3530,51 +3415,14 @@ void _Host_RunFrame (float time)
 			// Also when demoplayer is skipping packets to a certain tick we should process the queue
 			// as quickly as we can.
 			if ( clientticks == 0 && ( demoplayer->IsPlayingTimeDemo() || demoplayer->IsSkipping() ) )
-            {
-                g_ServerGlobalVariables.currenttick = 0;
-                g_ClientGlobalVariables.currenttick = 0;
+			{
 				_Host_RunFrame_Client( true );
 			}
 
 			// This causes cl.gettime() to return the true clock being used for rendering (tickcount * rate + remainder)
 			Host_SetClientInSimulation( false );
-
-			CalcInterpolationAmount();
-
-			Host_SetClientInSimulation( true );
-
-			// THREADED: Run Input
-			// -------------------
-			int saveTick = g_ClientGlobalVariables.tickcount;
-
-			for ( int tick = 0; tick < serverticks; tick++ )
-            {
-                g_ServerGlobalVariables.currenttick = tick;
-                g_ClientGlobalVariables.currenttick = tick;
-				// NOTE:  Do we want do this at start or end of this loop?
-				++host_tickcount;
-				++host_currentframetick;
-				g_ClientGlobalVariables.tickcount = host_tickcount;
-				bool bFinalTick = tick==(serverticks-1) ? true : false;
-				_Host_RunFrame_Input( host_frametime, bFinalTick );
-#ifndef SWDS
-				//---------------------------------------------------------
-				// Run prediction, (might) useful when fps is lower than tickrate.
-				//---------------------------------------------------------
-				// CL_RunPrediction( PREDICTION_NORMAL );
-#endif
-				// process any asynchronous network traffic (TCP), set net_time
-				NET_RunFrame(  Plat_FloatTime() );
-			}
-
-			if ( serverticks == 0 || clientticks == 0 )
-			{
-				// process any asynchronous network traffic (TCP), set net_time
-				NET_RunFrame( Plat_FloatTime() );
-				NET_ProcessSocket( NS_SERVER, &sv );
-			}
-
-			Host_SetClientInSimulation( false );
+			// Now allow for interpolation on client
+			g_ClientGlobalVariables.interpolation_amount = ( cl.m_tickRemainder / host_state.interval_per_tick );
 
 			//-------------------
 			// Run prediction if it hasn't been run yet
@@ -3585,7 +3433,37 @@ void _Host_RunFrame (float time)
 
 			CL_ApplyAddAngle();
 
+			Host_SetClientInSimulation( true );
+
+			// THREADED: Run Input
+			// -------------------
+			int saveTick = g_ClientGlobalVariables.tickcount;
+
+			for ( int tick = 0; tick < serverticks; tick++ )
+			{
+				// NOTE:  Do we want do this at start or end of this loop?
+				++host_tickcount;
+				++host_currentframetick;
+				g_ClientGlobalVariables.tickcount = host_tickcount;
+				bool bFinalTick = tick==(serverticks-1) ? true : false;
+				_Host_RunFrame_Input( prevremainder, bFinalTick );
+				prevremainder = 0;
+				// process any asynchronous network traffic (TCP), set net_time
+				NET_RunFrame(  Plat_FloatTime() );
+			}
+
+			Host_SetClientInSimulation( false );
+
+			// The mouse is always simulated for the current frame's time
+			// This makes updates smooth in every case
+			// continuous controllers affecting the view are also simulated this way
+			// but they have a cap applied by IN_SetSampleTime() so they are not also
+			// simulated during input gathering
+			CL_ExtraMouseUpdate( g_ClientGlobalVariables.frametime );
+
 			g_ClientGlobalVariables.tickcount = saveTick;
+			numticks_last_frame = numticks;
+			host_remainder_last_frame = host_remainder;
 
 			// THREADED: Run Server
 			// -------------------
@@ -3716,7 +3594,7 @@ void _Host_RunFrame (float time)
 		GetTestScriptMgr()->CheckPoint( "frame_end" );
 	} // Profile scope, protect from setjmp() problems
 
-    Host_ShowIPCCallCount();
+	Host_ShowIPCCallCount();
 }
 /*
 ==============================

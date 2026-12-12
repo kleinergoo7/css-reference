@@ -1790,9 +1790,6 @@ void CBaseEntity::PhysicsSimulate( void )
 
 	m_nSimulationTick = gpGlobals->tickcount;
 
-#ifndef CLIENT_DLL
-	m_nSimulatedTickCount = m_nGlobalSimulatedTickCount;
-#endif
 
 	Assert( !IsPlayer() );
 

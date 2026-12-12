@@ -88,7 +88,7 @@ void CCSBot::Upkeep( void )
 					// spray the big machinegun at the enemy's gut
 					aimAtPart = GUT;
 				}
-				else if (IsUsing( WEAPON_AWP ) || IsUsingShotgun() || IsUsing( WEAPON_M82A1 ))
+				else if (IsUsing( WEAPON_AWP ) || IsUsingShotgun())
 				{
 					// these weapons are best aimed at the chest
 					aimAtPart = GUT;

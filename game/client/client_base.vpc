@@ -50,7 +50,7 @@ $Configuration
 
 	$Compiler
 	{
-		$AdditionalIncludeDirectories	".\;$BASE;$SRCDIR\vgui2\include;$SRCDIR\vgui2\controls;$SRCDIR\game\shared;.\game_controls;$SRCDIR\thirdparty\sixensesdk\include;$SRCDIR\game\client\css_enhanced"
+		$AdditionalIncludeDirectories	".\;$BASE;$SRCDIR\vgui2\include;$SRCDIR\vgui2\controls;$SRCDIR\game\shared;.\game_controls;$SRCDIR\thirdparty\sixensesdk\include"
 		$PreprocessorDefinitions		"$BASE;NO_STRING_T;CLIENT_DLL;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;" 
 		$PreprocessorDefinitions		"$BASE;ENABLE_CHROMEHTMLWINDOW;fopen=dont_use_fopen" [$WIN32]
 		$PreprocessorDefinitions		"$BASE;ENABLE_CHROMEHTMLWINDOW;" [$OSXALL]
@@ -163,24 +163,6 @@ $Project
 		}
 	}
 		
-	$Folder "CSS Enhanced"
-	{
-		$File	"css_enhanced\c_saverestore.cpp"
-		$File	"css_enhanced\c_basetoggle.cpp"
-		$File	"css_enhanced\c_entityinput.cpp"
-		$File	"css_enhanced\c_entitylistpool.cpp"
-		$File	"css_enhanced\c_entityoutput.cpp"
-		$File	"css_enhanced\c_eventqueue.cpp"
-		$File	"css_enhanced\c_filters.cpp"
-		$File	"css_enhanced\c_triggers.cpp"
-		$File	"css_enhanced\c_trigger_multiple.cpp"
-		$File	"css_enhanced\c_trigger_push.cpp"
-		$File	"css_enhanced\c_trigger_teleport.cpp"
-		$File	"css_enhanced\c_trigger_gravity.cpp"
-		$File	"css_enhanced\variant_t.cpp"
-		$File	"css_enhanced\c_token_receiver.cpp"
-		$File	"css_enhanced\c_token_receiver.h"
-	}
 
 	$Folder	"Source Files"
 	{
@@ -246,6 +228,7 @@ $Project
 		$File	"c_env_projectedtexture.cpp"
 		$File	"c_env_screenoverlay.cpp"
 		$File	"c_env_tonemap_controller.cpp"
+		$File	"c_trigger_filter_stubs.cpp"
 		$File	"c_fire_smoke.cpp"
 		$File	"c_fish.cpp"
 		$File	"c_func_areaportalwindow.cpp"
@@ -385,7 +368,7 @@ $Project
 		$File	"in_joystick.cpp"
 		$File	"in_main.cpp"
 		$File	"initializer.cpp"
-		$File	"$SRCDIR\game\shared\interpolatedvar.cpp"
+		$File	"interpolatedvar.cpp"
 		$File	"IsNPCProxy.cpp"
 		$File	"lampbeamproxy.cpp"
 		$File	"lamphaloproxy.cpp"

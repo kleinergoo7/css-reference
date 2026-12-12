@@ -1019,11 +1019,6 @@ bool CDemoPlayer::ParseAheadForInterval( int curtick, int intervalticks )
 					m_DemoFile.ReadUserCmd( NULL, dummy );
 				}
 				break;
-			case dem_usercmd_edictindex:
-				{
-					m_DemoFile.ReadUserCmdWithEdictIndex( NULL, dummy );
-				}
-				break;
 			case dem_stringtables:
 				{
 					m_DemoFile.ReadStringTables( NULL );
@@ -1299,23 +1294,6 @@ netpacket_t *CDemoPlayer::ReadPacket( void )
 				//  correctly during playback
 				cl.lastoutgoingcommand = outgoing_sequence;
 				
-			}
-			break;
-		case dem_usercmd_edictindex:
-			{
-				if ( demo_debug.GetBool() )
-				{
-					Msg( "%d dem_usercmd_edictindex\n", tick );
-				}
-
-				char buffer[0x10000];
-				int  length = sizeof(buffer);
-				int edict_index = m_DemoFile.ReadUserCmdWithEdictIndex( buffer, length );
-
-				// put it into a bitbuffer 
-				bf_read msg( "CDemo::ReadUserCmdWithEdictIndex", buffer, length );
-
-				// TODO_ENHANCED: do something with it?
 			}
 			break;
 		default:
@@ -1723,8 +1701,7 @@ bool CDemoPlayer::StartPlayback( const char *filename, bool bAsTimeDemo )
 	cl.lastoutgoingcommand = -1;
  	cl.m_flNextCmdTime = net_time;
 
-	g_ClientGlobalVariables.predicted_snapshot_tickcount = 0;
-
+	
 	m_bTimeDemo = bAsTimeDemo;
 	m_nTimeDemoCurrentFrame = -1;
 	m_nTimeDemoStartFrame = -1;

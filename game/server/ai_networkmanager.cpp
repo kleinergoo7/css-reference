@@ -6,6 +6,7 @@
 
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "fmtstr.h"
 #include "filesystem.h"
 #include "filesystem/IQueuedLoader.h"

@@ -118,8 +118,8 @@ bool GetHWMExpressionFileName( const char *pFilename, char *pHWMFilename )
 }
 
 C_BaseFlex::C_BaseFlex() : 
-	m_iv_viewtarget( "C_BaseFlex::m_iv_viewtarget", &m_viewtarget, CIVLatchType::ANIMATION ), 
-	m_iv_flexWeight("C_BaseFlex:m_iv_flexWeight", m_flexWeight, CIVLatchType::ANIMATION ),
+	m_iv_viewtarget( "C_BaseFlex::m_iv_viewtarget" ), 
+	m_iv_flexWeight("C_BaseFlex:m_iv_flexWeight" ),
 #ifdef HL2_CLIENT_DLL
 	m_iv_vecLean("C_BaseFlex:m_iv_vecLean" ),
 	m_iv_vecShift("C_BaseFlex:m_iv_vecShift" ),
@@ -130,9 +130,8 @@ C_BaseFlex::C_BaseFlex() :
 	((Vector&)m_viewtarget).Init();
 #endif
 
-	// TODO_ENHANCED: check if that's really needed now.
-	// m_iv_viewtarget.SetHermite( false );
-	AddVar( &m_iv_viewtarget );
+	AddVar( &m_viewtarget, &m_iv_viewtarget, LATCH_ANIMATION_VAR | INTERPOLATE_LINEAR_ONLY );
+	AddVar( m_flexWeight, &m_iv_flexWeight, LATCH_ANIMATION_VAR );
 
 	// Fill in phoneme class lookup
 	SetupMappings( "phonemes" );
@@ -145,8 +144,8 @@ C_BaseFlex::C_BaseFlex() :
 
 #ifdef HL2_CLIENT_DLL
 	// Get general lean vector
-	AddVar( &m_vecLean, &m_iv_vecLean, CIVLatchType::ANIMATION );
-	AddVar( &m_vecShift, &m_iv_vecShift, CIVLatchType::ANIMATION );
+	AddVar( &m_vecLean, &m_iv_vecLean, LATCH_ANIMATION_VAR );
+	AddVar( &m_vecShift, &m_iv_vecShift, LATCH_ANIMATION_VAR );
 #endif
 }
 
@@ -214,10 +213,7 @@ CStudioHdr *C_BaseFlex::OnNewModel()
 			memset( m_flFlexDelayedWeight, 0, sizeof( float ) * m_cFlexDelayedWeight );
 		}
 
-		for ( size_t i = 0; i < hdr->numflexcontrollers(); i++ )
-		{
-			AddVar( &m_iv_flexWeight[i] );
-		}
+		m_iv_flexWeight.SetMaxCount( hdr->numflexcontrollers() );
 
 		m_iMouthAttachment = LookupAttachment( "mouth" );
 

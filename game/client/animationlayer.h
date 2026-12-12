@@ -10,22 +10,10 @@
 #pragma once
 #endif
 
-#include <string>
 
 #include "rangecheckedvar.h"
 #include "lerp_functions.h"
 #include "networkvar.h"
-
-#define ANIM_LAYER_ACTIVE		0x0001
-#define ANIM_LAYER_AUTOKILL		0x0002
-#define ANIM_LAYER_KILLME		0x0004
-#define ANIM_LAYER_DONTRESTORE	0x0008
-#define ANIM_LAYER_CHECKACCESS	0x0010
-#define ANIM_LAYER_DYING		0x0020
-
-#ifdef CLIENT_DLL
-	#define CAnimationLayer C_AnimationLayer
-#endif
 
 class C_AnimationLayer
 {
@@ -41,24 +29,16 @@ public:
 
 public:
 
-	bool	IsActive( void ) { return ((m_fFlags & ANIM_LAYER_ACTIVE) != 0); }
-	bool	IsAutokill( void ) { return ((m_fFlags & ANIM_LAYER_AUTOKILL) != 0); }
-	bool	IsKillMe( void ) { return ((m_fFlags & ANIM_LAYER_KILLME) != 0); }
-	bool	IsAutoramp( void ) { return (m_flBlendIn != 0.0 || m_flBlendOut != 0.0); }
-	void	KillMe( void ) { m_fFlags |= ANIM_LAYER_KILLME; }
-	void	Dying( void ) { m_fFlags |= ANIM_LAYER_DYING; }
-	bool	IsDying( void ) { return ((m_fFlags & ANIM_LAYER_DYING) != 0); }
-	void	Dead( void ) { m_fFlags &= ~ANIM_LAYER_DYING; }
+	bool IsActive( void );
 
-	int m_nSequence;
-	float m_flPrevCycle;
-	float m_flWeight;
-	int m_nOrder;
-	int m_fFlags;
+	CRangeCheckedVar<int, -1, 65535, 0>	m_nSequence;
+	CRangeCheckedVar<float, -2, 2, 0>	m_flPrevCycle;
+	CRangeCheckedVar<float, -5, 5, 0>	m_flWeight;
+	int		m_nOrder;
 
 	// used for automatic crossfades between sequence changes
-	float m_flPlaybackRate;
-	float m_flCycle;
+	CRangeCheckedVar<float, -50, 50, 1>		m_flPlaybackRate;
+	CRangeCheckedVar<float, -2, 2, 0>		m_flCycle;
 
 	float GetFadeout( float flCurTime );
 
@@ -72,6 +52,9 @@ public:
 
 	bool    m_bClientBlend;
 };
+#ifdef CLIENT_DLL
+	#define CAnimationLayer C_AnimationLayer
+#endif
 
 inline C_AnimationLayer::C_AnimationLayer()
 {
@@ -92,6 +75,7 @@ inline void C_AnimationLayer::Reset()
 	m_bClientBlend = false;
 }
 
+
 inline void C_AnimationLayer::SetOrder( int order )
 {
 	m_nOrder = order;
@@ -101,15 +85,15 @@ inline float C_AnimationLayer::GetFadeout( float flCurTime )
 {
 	float s;
 
-	if ( m_flLayerFadeOuttime <= 0.0f )
+    if (m_flLayerFadeOuttime <= 0.0f)
 	{
 		s = 0;
 	}
 	else
 	{
 		// blend in over 0.2 seconds
-		s = 1.0 - ( flCurTime - m_flLayerAnimtime ) / m_flLayerFadeOuttime;
-		if ( s > 0 && s <= 1.0 )
+		s = 1.0 - (flCurTime - m_flLayerAnimtime) / m_flLayerFadeOuttime;
+		if (s > 0 && s <= 1.0)
 		{
 			// do a nice spline curve
 			s = 3 * s * s - 2 * s * s * s;
@@ -123,71 +107,69 @@ inline float C_AnimationLayer::GetFadeout( float flCurTime )
 	return s;
 }
 
+
 inline C_AnimationLayer LoopingLerp( float flPercent, C_AnimationLayer& from, C_AnimationLayer& to )
 {
 	C_AnimationLayer output;
 
-	output.m_nSequence			= to.m_nSequence;
-	output.m_nOrder				= to.m_nOrder;
-	output.m_fFlags				= to.m_fFlags;
-	output.m_flLayerAnimtime	= to.m_flLayerAnimtime;
+	output.m_nSequence = to.m_nSequence;
+	output.m_flCycle = LoopingLerp( flPercent, (float)from.m_flCycle, (float)to.m_flCycle );
+	output.m_flPrevCycle = to.m_flPrevCycle;
+	output.m_flWeight = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
+	output.m_nOrder = to.m_nOrder;
+
+	output.m_flLayerAnimtime = to.m_flLayerAnimtime;
 	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
-	output.m_flCycle			= LoopingLerp( flPercent, from.m_flCycle, to.m_flCycle );
-
-	// If sequences changes, we need to set them directly in order to avoid artifacts at the expense of not being
-	// exactly all the time smooth, and it is okay.
-	if ( from.m_nSequence == to.m_nSequence )
-	{
-		output.m_flWeight	 = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
-		output.m_flPrevCycle = from.m_flPrevCycle;
-	}
-	else
-	{
-		output.m_flWeight	 = to.m_flWeight;
-		output.m_flPrevCycle = to.m_flPrevCycle;
-	}
-
 	return output;
 }
 
-inline C_AnimationLayer Lerp( float flPercent, C_AnimationLayer& from, C_AnimationLayer& to )
+inline C_AnimationLayer Lerp( float flPercent, const C_AnimationLayer& from, const C_AnimationLayer& to )
 {
-	return LoopingLerp( flPercent, from, to );
+	C_AnimationLayer output;
+
+	output.m_nSequence = to.m_nSequence;
+	output.m_flCycle = Lerp( flPercent, from.m_flCycle, to.m_flCycle );
+	output.m_flPrevCycle = to.m_flPrevCycle;
+	output.m_flWeight = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
+	output.m_nOrder = to.m_nOrder;
+
+	output.m_flLayerAnimtime = to.m_flLayerAnimtime;
+	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
+	return output;
 }
 
 inline C_AnimationLayer LoopingLerp_Hermite( float flPercent, C_AnimationLayer& prev, C_AnimationLayer& from, C_AnimationLayer& to )
 {
 	C_AnimationLayer output;
 
-	output.m_nSequence			= to.m_nSequence;
-	output.m_nOrder				= to.m_nOrder;
-	output.m_fFlags				= to.m_fFlags;
-	output.m_flLayerAnimtime	= to.m_flLayerAnimtime;
+	output.m_nSequence = to.m_nSequence;
+	output.m_flCycle = LoopingLerp_Hermite( flPercent, (float)prev.m_flCycle, (float)from.m_flCycle, (float)to.m_flCycle );
+	output.m_flPrevCycle = to.m_flPrevCycle;
+	output.m_flWeight = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
+	output.m_nOrder = to.m_nOrder;
+
+	output.m_flLayerAnimtime = to.m_flLayerAnimtime;
 	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
-	output.m_flCycle			= LoopingLerp_Hermite( flPercent, prev.m_flCycle, from.m_flCycle, to.m_flCycle );
-
-	// If sequences changes, we need to set them directly in order to avoid artifacts at the expense of not being
-	// exactly all the time smooth, and it is okay.
-	if ( from.m_nSequence == to.m_nSequence )
-	{
-		output.m_flWeight	 = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
-		output.m_flPrevCycle = from.m_flPrevCycle;
-	}
-	else
-	{
-		output.m_flWeight	 = to.m_flWeight;
-		output.m_flPrevCycle = to.m_flPrevCycle;
-	}
-
 	return output;
 }
 
-inline C_AnimationLayer Lerp_Hermite( float flPercent, C_AnimationLayer& prev, C_AnimationLayer& from, C_AnimationLayer& to )
+// YWB:  Specialization for interpolating euler angles via quaternions...
+inline C_AnimationLayer Lerp_Hermite( float flPercent, const C_AnimationLayer& prev, const C_AnimationLayer& from, const C_AnimationLayer& to )
 {
-	return LoopingLerp_Hermite( flPercent, prev, from, to );
+	C_AnimationLayer output;
+
+	output.m_nSequence = to.m_nSequence;
+	output.m_flCycle = Lerp_Hermite( flPercent, prev.m_flCycle, from.m_flCycle, to.m_flCycle );
+	output.m_flPrevCycle = to.m_flPrevCycle;
+	output.m_flWeight = Lerp( flPercent, from.m_flWeight, to.m_flWeight );
+	output.m_nOrder = to.m_nOrder;
+
+	output.m_flLayerAnimtime = to.m_flLayerAnimtime;
+	output.m_flLayerFadeOuttime = to.m_flLayerFadeOuttime;
+	return output;
 }
 
-inline void Lerp_Clamp( C_AnimationLayer& val )
+inline void Lerp_Clamp( C_AnimationLayer &val )
 {
 	Lerp_Clamp( val.m_nSequence );
 	Lerp_Clamp( val.m_flCycle );
@@ -196,11 +178,6 @@ inline void Lerp_Clamp( C_AnimationLayer& val )
 	Lerp_Clamp( val.m_nOrder );
 	Lerp_Clamp( val.m_flLayerAnimtime );
 	Lerp_Clamp( val.m_flLayerFadeOuttime );
-}
-
-inline bool operator==( C_AnimationLayer& lr1, C_AnimationLayer& lr2 )
-{
-	return false;
 }
 
 inline void C_AnimationLayer::BlendWeight()

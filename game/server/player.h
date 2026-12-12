@@ -285,7 +285,7 @@ public:
 	// Returns true if this player wants pPlayer to be moved back in time when this player runs usercmds.
 	// Saves a lot of overhead on the server if we can cull out entities that don't need to lag compensate
 	// (like team members, entities out of our PVS, etc).
-	virtual bool			WantsLagCompensationOnEntity( const CBaseEntity *pEntity, const CUserCmd *pCmd, const CBitVec<MAX_EDICTS> *pEntityTransmitBits );
+	virtual bool			WantsLagCompensationOnEntity( const CBasePlayer	*pPlayer, const CUserCmd *pCmd, const CBitVec<MAX_EDICTS> *pEntityTransmitBits ) const;
 
 	virtual void			Spawn( void );
 	virtual void			Activate( void );
@@ -578,7 +578,7 @@ public:
 	void					DeathMessage( CBaseEntity *pKiller );
 
 	virtual void			ProcessUsercmds( CUserCmd *cmds, int numcmds, int totalcmds,
-								int dropped_packets, bool paused, int nLastCmdSequence );
+								int dropped_packets, bool paused );
 	bool					IsUserCmdDataValid( CUserCmd *pCmd );
 
 	void					AvoidPhysicsProps( CUserCmd *pCmd );
@@ -811,7 +811,6 @@ private:
 	// How much of a movement time buffer can we process from this user?
 	float				m_flMovementTimeForUserCmdProcessingRemaining;
 
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 	// For queueing up CUserCmds and running them from PhysicsSimulate
 	int					GetCommandContextCount( void ) const;
 	CCommandContext		*GetCommandContext( int index );
@@ -823,7 +822,6 @@ private:
 
 	int					DetermineSimulationTicks( void );
 	void				AdjustPlayerTimeBase( int simulation_ticks );
-#endif
 
 public:
 	
@@ -882,8 +880,7 @@ public:
 	int						m_nUpdateRate;		// user snapshot rate cl_updaterate
 	bool					m_bLagCompensation;	// user wants lag compenstation
 	bool					m_bPredictWeapons; //  user has client side predicted weapons
-	bool					m_bPredictTriggers; // user predict triggers
-	CInterpolationType		m_iCurrentInterpolationType;
+	float m_fLerpTime; // users cl_interp
 	
 	float		GetDeathTime( void ) { return m_flDeathTime; }
 
@@ -990,23 +987,8 @@ private:
 
 // DATA
 private:
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 	CUtlVector< CCommandContext > m_CommandContext;
 	// Player Physics Shadow
-#else
-public:
-	struct CCommandContext
-	{
-		int sequence;
-		CUserCmd cmd;
-	};
-
-	CUtlVector< CCommandContext > m_CommandsAskedToRun;
-	CUtlQueue< CCommandContext > m_CommandQueue;
-	CommandInfo_t* m_pBaseClientCmdInfo; // TODO_ENHANCED: HACK
-	int m_nChokedCmds;
-	CUserCmd m_LastNetworkedCmd;
-#endif
 
 protected: //used to be private, but need access for portal mod (Dave Kircher)
 	IPhysicsPlayerController	*m_pPhysicsController;
@@ -1237,15 +1219,7 @@ public:
 	virtual unsigned int PlayerSolidMask( bool brushOnly = false ) const;	// returns the solid mask for the given player, so bots can have a more-restrictive set
 
 public:
-	void StartInterpolatingCommand( void );
-	void InterpolateCommand( void );
-	void FinishInterpolatingCommand( void );
 
-	BasePlayerInterpolationCommandContext	m_DefaultInterpolationCommandContext;
-	BasePlayerInterpolationCommandContext* 	m_pInterpolationCommandContext;
-
-	CNetworkVar( bool, m_bTeleportedThisTick );
-	CNetworkVar( QAngle, m_angTeleportAngle );
 };
 
 typedef CHandle<CBasePlayer> CBasePlayerHandle;

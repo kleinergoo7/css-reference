@@ -22,13 +22,6 @@
 
 extern ConVar r_sequence_debug;
 
-inline std::string std::to_string( C_AnimationLayer& obj )
-{
-	return "cycle: " + std::to_string( obj.m_flCycle ) + ", sequence: " + std::to_string( obj.m_nSequence )
-		   + ", weight: " + std::to_string( obj.m_flWeight ) + ", flags: " + std::to_string( obj.m_fFlags )
-		   + ", order: " + std::to_string( obj.m_nOrder );
-}
-
 C_BaseAnimatingOverlay::C_BaseAnimatingOverlay()
 {
 	// FIXME: where does this initialization go now?
@@ -52,7 +45,6 @@ BEGIN_RECV_TABLE_NOBASE(CAnimationLayer, DT_Animationlayer)
 	RecvPropFloat(	RECVINFO_NAME(m_flPrevCycle, m_flPrevCycle)),
 	RecvPropFloat(	RECVINFO_NAME(m_flWeight, m_flWeight)),
 	RecvPropInt(	RECVINFO_NAME(m_nOrder, m_nOrder)),
-	RecvPropInt(	RECVINFO_NAME(m_fFlags, m_fFlags)),
 END_RECV_TABLE()
 
 const char *s_m_iv_AnimOverlayNames[C_BaseAnimatingOverlay::MAX_OVERLAYS] =
@@ -86,13 +78,15 @@ void ResizeAnimationLayerCallback( void *pStruct, int offsetToUtlVector, int len
 	
 	int diff = len - pVec->Count();
 
+	
+
 	if ( diff == 0 )
 		return;
 
 	// remove all entries
-	for ( int i = 0; i < pVecIV->Count(); i++ )
+	for ( int i=0; i < pVec->Count(); i++ )
 	{
-		pEnt->RemoveVar( &pVecIV->Element( i ) );
+		pEnt->RemoveVar( &pVec->Element( i ) );
 	}
 
 	// adjust vector sizes
@@ -108,15 +102,11 @@ void ResizeAnimationLayerCallback( void *pStruct, int offsetToUtlVector, int len
 	}
 
 	// Rebind all the variables in the ent's list.
-	for ( int i = 0; i < len; i++ )
+	for ( int i=0; i < len; i++ )
 	{
-		IInterpolatedVar* pWatcher = &pVecIV->Element( i );
+		IInterpolatedVar *pWatcher = &pVecIV->Element( i );
 		pWatcher->SetDebugName( s_m_iv_AnimOverlayNames[i] );
-		pWatcher->SetReferenceData( &pVec->Element( i ), sizeof( pVec->Element( i ) ) );
-		pWatcher->SetLatchType( CIVLatchType::ANIMATION );
-		pWatcher->Enable();
-		pWatcher->EnableInterpolation();
-		pEnt->AddVar( pWatcher );
+		pEnt->AddVar( &pVec->Element( i ), pWatcher, LATCH_ANIMATION_VAR, true );
 	}
 	// FIXME: need to set historical values of nOrder in pVecIV to MAX_OVERLAY
 	
@@ -381,7 +371,3 @@ CStudioHdr *C_BaseAnimatingOverlay::OnNewModel()
 	return hdr;
 }
 
-bool C_BaseAnimatingOverlay::Interpolate( size_t nAmountOfTicks, float flInterpolationAmountFrac )
-{
-	return BaseClass::Interpolate( nAmountOfTicks, flInterpolationAmountFrac );
-}

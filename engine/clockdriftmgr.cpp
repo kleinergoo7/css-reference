@@ -11,7 +11,7 @@
 #include "enginethreads.h"
 
 
-ConVar cl_clock_correction( "cl_clock_correction", "1", 0, "Enable/disable clock correction on the client." );
+ConVar cl_clock_correction( "cl_clock_correction", "1", FCVAR_CHEAT, "Enable/disable clock correction on the client." );
 
 ConVar cl_clockdrift_max_ms( "cl_clockdrift_max_ms", "150", FCVAR_CHEAT, "Maximum number of milliseconds the clock is allowed to drift before the client snaps its clock to the server's." );
 ConVar cl_clockdrift_max_ms_threadmode( "cl_clockdrift_max_ms_threadmode", "0", FCVAR_CHEAT, "Maximum number of milliseconds the clock is allowed to drift before the client snaps its clock to the server's." );
@@ -46,6 +46,7 @@ static float GetClockAdjustmentAmount( float flCurDiffInMS )
 
 	return flReturnValue;
 }
+	 
 
 // -------------------------------------------------------------------------------------------------- /
 // CClockDriftMgr implementation.
@@ -59,13 +60,8 @@ CClockDriftMgr::CClockDriftMgr()
 
 void CClockDriftMgr::Clear()
 {
-    m_nClientTick = 0;
+	m_nClientTick = 0;
 	m_nServerTick = 0;
-    m_nOldServerTick  = 0;
-    m_nLaggedClientTick = 0;
-    m_flServerHostFrametime = 0.0f;
-    m_flServerHostFrametimeStdDeviation = 0.0f;
-
 	m_iCurClockOffset = 0;
 	memset( m_ClockOffsets, 0, sizeof( m_ClockOffsets ) );
 }
@@ -80,68 +76,45 @@ void CClockDriftMgr::Clear()
 // NOTE: or decrementing the client tick after receiving pause
 // NOTE: This is due to the fact that currently pause is applied at frame start on the server
 // NOTE: and frame end on the client
-void CClockDriftMgr::SetServerTick( int nTick, int nLaggedTick, float flServerHostFrametime, float flServerHostFrametimeStdDeviation )
+void CClockDriftMgr::SetServerTick( int nTick )
 {
 #if !defined( SWDS )
-    m_nServerTick = nTick;
-    m_nLaggedClientTick = nLaggedTick;
-    m_flServerHostFrametime = flServerHostFrametime;
-    m_flServerHostFrametimeStdDeviation = flServerHostFrametimeStdDeviation;
+	m_nServerTick = nTick;
 
-    int clientTick = m_nClientTick + g_ClientGlobalVariables.simTicksThisFrame - 1;
-    int nMaxDriftTicks = IsEngineThreaded() ? TIME_TO_TICKS((cl_clockdrift_max_ms_threadmode.GetFloat() / 1000.0)) :
-                                              TIME_TO_TICKS((cl_clockdrift_max_ms.GetFloat() / 1000.0));
+	int nMaxDriftTicks = IsEngineThreaded() ? 
+		TIME_TO_TICKS( (cl_clockdrift_max_ms_threadmode.GetFloat() / 1000.0) ) :
+		TIME_TO_TICKS( (cl_clockdrift_max_ms.GetFloat() / 1000.0) );
 
-
-	if (cl_clock_correction_force_server_tick.GetInt() == 999)
-    {
-        // TODO_ENHANCED: !!!!!!!!! This needs to be corrected !!!!!!!!!!
-        if (IsClockCorrectionEnabled() && cl_clock_correction.GetInt() >= 2)
-        {
-            // Take the difference between last sent client tick and server tick
-            // This will give how much we are shifted from the server perfectly
-            // If server fps is higher than tickrate.
-            m_nLagDiff = m_nServerTick - m_nLaggedClientTick;
-        }
-    	// If this is the first tick from the server, or if we get further than cl_clockdrift_max_ticks off, then
+	int clientTick = cl.GetClientTickCount() + g_ClientGlobalVariables.simTicksThisFrame - 1;
+	if ( cl_clock_correction_force_server_tick.GetInt() == 999 )
+	{
+		// If this is the first tick from the server, or if we get further than cl_clockdrift_max_ticks off, then 
 		// use the old behavior and slam the server's tick into the client tick.
-        else if (!IsClockCorrectionEnabled() || clientTick == 0 || abs(nTick - clientTick) > nMaxDriftTicks)
-        {
-            m_nClientTick = (nTick - (g_ClientGlobalVariables.simTicksThisFrame - 1));
-            if (m_nClientTick < cl.oldtickcount)
-            {
-                cl.oldtickcount = m_nClientTick;
-            }
+		if ( !IsClockCorrectionEnabled() ||
+			 clientTick == 0 || 
+			 abs(nTick - clientTick) > nMaxDriftTicks
+			)
+		{
+			cl.SetClientTickCount( nTick - (g_ClientGlobalVariables.simTicksThisFrame - 1) );
+			if ( cl.GetClientTickCount() < cl.oldtickcount )
+			{
+				cl.oldtickcount = cl.GetClientTickCount();
+			}
 			memset( m_ClockOffsets, 0, sizeof( m_ClockOffsets ) );
-        }
-    }
+		}
+	}
 	else
 	{
 		// Used for testing..
-		m_nClientTick = (nTick + cl_clock_correction_force_server_tick.GetInt());
-    }
+		cl.SetClientTickCount( nTick + cl_clock_correction_force_server_tick.GetInt() );
+	}
 
-    if (cl_clock_correction.GetInt() <= 1)
-    {
-        // adjust the clock offset by the clock with thread mode compensation
-        m_ClockOffsets[m_iCurClockOffset] = clientTick - m_nServerTick;
-        m_iCurClockOffset = (m_iCurClockOffset + 1) % NUM_CLOCKDRIFT_SAMPLES;
-    }
-
-    ShowDebugInfo();
-    m_nOldServerTick = m_nServerTick;
+	// adjust the clock offset by the clock with thread mode compensation
+	m_ClockOffsets[m_iCurClockOffset] = clientTick - m_nServerTick;
+	m_iCurClockOffset = (m_iCurClockOffset + 1) % NUM_CLOCKDRIFT_SAMPLES;
 #endif // SWDS
 }
 
-void CClockDriftMgr::IncrementCachedTickCount(bool bFinalTick)
-{
-    if (bFinalTick)
-    {
-        m_nCachedRealClientTick += m_nNumberOfTicks;
-    }
-
-    m_nClientTick = m_nCachedRealClientTick + m_nLagDiff;
-}
 
 float CClockDriftMgr::AdjustFrameTime( float inputFrameTime )
 {
@@ -151,7 +124,7 @@ float CClockDriftMgr::AdjustFrameTime( float inputFrameTime )
 #if !defined( _XBOX ) && !defined( SWDS )
 		 && !demoplayer->IsPlayingBack()
 #endif
-		&& cl_clock_correction.GetInt() <= 1)
+		)
 	{
 		// Get the clock difference in seconds.
 		float flCurDiffInSeconds = GetCurrentClockDifference() * host_state.interval_per_tick;
@@ -179,6 +152,7 @@ float CClockDriftMgr::AdjustFrameTime( float inputFrameTime )
 		AdjustAverageDifferenceBy( flAdjustmentThisFrame );
 	}
 
+	ShowDebugInfo( flAdjustmentPerSec );
 	return inputFrameTime + flAdjustmentThisFrame;
 }
 
@@ -191,28 +165,33 @@ float CClockDriftMgr::GetCurrentClockDifference() const
 	for ( int i=0; i < NUM_CLOCKDRIFT_SAMPLES; i++ )
 		total += m_ClockOffsets[i];
 
-	return total / (float)NUM_CLOCKDRIFT_SAMPLES;
+	return total / NUM_CLOCKDRIFT_SAMPLES;
 }
 
 
-void CClockDriftMgr::ShowDebugInfo()
+void CClockDriftMgr::ShowDebugInfo( float flAdjustment )
 {
-#if !defined( SWDS )
 	if ( !cl_clock_showdebuginfo.GetInt() )
 		return;
 
 	if ( IsClockCorrectionEnabled() )
-    {
-        int clientTick = m_nClientTick + g_ClientGlobalVariables.simTicksThisFrame - 1;
+	{
+		int high=-999, low=999;
+		int exactDiff = cl.GetClientTickCount() - m_nServerTick;
+		for ( int i=0; i < NUM_CLOCKDRIFT_SAMPLES; i++ )
+		{
+			high = max( (float)high, m_ClockOffsets[i] );
+			low = min( (float)low, m_ClockOffsets[i] );
+		}
 
-		ConMsg( "Clock drift: client sim tick: %i, client tick: %i, server tick: %i, lagged tick: %i, cached server tick: %i\n", clientTick, m_nClientTick, m_nServerTick, m_nLaggedClientTick, m_nCachedRealClientTick);
+		Msg( "Clock drift: adjustment (per sec): %.2fms, avg: %.3f, lo: %d, hi: %d, ex: %d\n", flAdjustment*1000.0f, GetCurrentClockDifference(), low, high, exactDiff );
 	}
 	else
 	{
-		ConMsg( "Clock drift disabled.\n" );
-    }
-#endif
+		Msg( "Clock drift disabled.\n" );
+	}
 }
+
 
 void CClockDriftMgr::AdjustAverageDifferenceBy( float flAmountInSeconds )
 {

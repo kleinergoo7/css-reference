@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "const.h"
 #include "debugoverlay_shared.h"
 #include "shareddefs.h"
@@ -447,23 +448,6 @@ inline void UTIL_TraceLineIgnoreTwoEntities(const Vector& vecAbsStart, const Vec
 	}
 }
 
-#ifdef CLIENT_DLL
-extern ConVar cl_bullet_debugger_duration;
-void CCSPlayer::DrawBullet(const Vector& src,
-                    const Vector& endpos,
-                    const Vector& mins,
-                    const Vector& maxs,
-					const QAngle& angles,
-                    int r,
-                    int g,
-                    int b,
-                    int a,
-                    float duration)
-{
-    NDebugOverlay::SweptBox(src, endpos, mins, maxs, angles, r, g, b, a, duration);
-    NDebugOverlay::Box(endpos, mins, maxs, r, g, b, a, duration);
-}
-#endif
 
 void CCSPlayer::FireBullet(
 	int iBullet, // bullet number
@@ -539,28 +523,9 @@ void CCSPlayer::FireBullet(
 	CBasePlayer *lastPlayerHit = NULL;
     MDLCACHE_CRITICAL_SECTION();
 
-	// Only show for one bullet.
-	bool shouldDebugHitboxesOnFire = m_pCurrentCommand->debug_flags & CUserCmd::DEBUG_FLAG_FIRE
-									 && iBullet == 0;
-	bool shouldDebugHitboxesOnHit  = m_pCurrentCommand->debug_flags & CUserCmd::DEBUG_FLAG_HIT;
-
-#ifndef CLIENT_DLL
-	if ( shouldDebugHitboxesOnFire )
-	{
-		for ( int i = 1; i <= gpGlobals->maxClients; i++ )
-		{
-			CBasePlayer* lagPlayer = UTIL_PlayerByIndex( i );
-			if ( lagPlayer && lagPlayer != this && lagPlayer->IsAlive() )
-			{
-				WritePlayerHitboxEvent( this,
-										lagPlayer,
-										"bullet_player_hitboxes",
-										iBullet,
-										m_pCurrentCommand->interpolated_amount_frac );
-			}
-		}
-	}
-#endif
+	// LOCAL (retail parity): enhanced bullet-debugger event producers
+	// (bullet_player_hitboxes / bullet_hit_player) removed; retail fires
+	// only the schema bullet_impact event below.
 
 	int iTraceIteration = 0;
 
@@ -617,56 +582,21 @@ void CCSPlayer::FireBullet(
 			flPenetrationModifier = 1.0f;
 		}
 
-		if ( shouldDebugHitboxesOnHit )
-		{
-#ifdef CLIENT_DLL
-			if ( !m_pCurrentCommand->hasbeenpredicted )
-			{
-				// Store predicted bullet trace for later comparison in FireGameEvent
-				BulletTraceRecord traceRec;
-				traceRec.m_vecSrc = vecSrc;
-				traceRec.m_vecDst = tr.endpos;
-				traceRec.m_vecMins = vecBulletRadiusMins;
-				traceRec.m_vecMaxs = vecBulletRadiusMaxs;
-				traceRec.m_angSrcAngles = shootAngles;
-				traceRec.m_nAttackerTickBase = m_nTickBase;
-				traceRec.m_nBullet = iBullet;
-				traceRec.m_nTraceIteration = iTraceIteration;
-				m_BulletTraceTrack.Push( traceRec );
-			}
-#else
-			IGameEvent* event = gameeventmanager->CreateEvent( "bullet_impact" );
-			if ( event )
-			{
-				event->SetInt( "userid", GetUserID() );
-				event->SetFloat( "src_x", vecSrc.x );
-				event->SetFloat( "src_y", vecSrc.y );
-				event->SetFloat( "src_z", vecSrc.z );
-				event->SetFloat( "dst_x", tr.endpos.x );
-				event->SetFloat( "dst_y", tr.endpos.y );
-				event->SetFloat( "dst_z", tr.endpos.z );
-				event->SetFloat( "angle_x", shootAngles.x );
-				event->SetFloat( "angle_y", shootAngles.y );
-				event->SetFloat( "angle_z", shootAngles.z );
-				event->SetFloat( "radius", flBulletRadius );
-				event->SetInt( "tickbase", TIME_TO_TICKS( GetTimeBase() ) );
-				event->SetInt( "bullet", iBullet );
-				event->SetInt( "trace_iteration", iTraceIteration );
-				gameeventmanager->FireEvent( event );
-			}
-#endif
-			if ( tr.m_pEnt && tr.m_pEnt->IsPlayer() && !shouldDebugHitboxesOnFire )
-			{
-				const auto lagPlayer = UTIL_PlayerByIndex( tr.m_pEnt->entindex() );
 #ifndef CLIENT_DLL
-				WritePlayerHitboxEvent( this,
-										lagPlayer,
-										"bullet_hit_player",
-										iBullet,
-										m_pCurrentCommand->interpolated_amount_frac );
-#endif
-			}
+		//
+		// Propogate a bullet impact event
+		// @todo Add this for shotgun pellets (which dont go thru here)
+		//
+		IGameEvent * event = gameeventmanager->CreateEvent( "bullet_impact" );
+		if ( event )
+		{
+			event->SetInt( "userid", GetUserID() );
+			event->SetFloat( "x", tr.endpos.x );
+			event->SetFloat( "y", tr.endpos.y );
+			event->SetFloat( "z", tr.endpos.z );
+			gameeventmanager->FireEvent( event );
 		}
+#endif
 
 		//calculate the damage based on the distance the bullet travelled.
 		flCurrentDistance += tr.fraction * flDistance;

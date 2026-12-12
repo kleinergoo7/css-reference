@@ -323,31 +323,6 @@ void SV_SolidMoved( edict_t *pSolidEnt, ICollideable *pSolidCollide, const Vecto
 	}
 }
 
-CON_COMMAND(cl_numtriggers, "Number of triggers in map")
-{
-	class CTestTriggerMask : public IPartitionEnumerator
-	{
-	public:
-		IterationRetval_t EnumElement( IHandleEntity *pHandleEntity )
-		{
-			IClientUnknown *pUnk = static_cast< IClientUnknown* >( pHandleEntity );
-
-			m_nCount++;
-
-			return ITERATION_CONTINUE;
-		}
-
-		int m_nCount = 0;
-	};
-
-	static CTestTriggerMask s_Enumerator;
-	s_Enumerator.m_nCount = 0;
-
-	SpatialPartition()->EnumerateElementsInBox( PARTITION_CLIENT_TRIGGER_ENTITIES,
-			Vector(vec_t( SHRT_MAX ) * -0.5), Vector(vec_t( SHRT_MAX ) * 0.5), false, &s_Enumerator );
-
-	ConMsg("Triggers in map: %i\n", s_Enumerator.m_nCount);
-}
 
 #ifndef DEDICATED
 //-----------------------------------------------------------------------------

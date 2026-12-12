@@ -144,21 +144,18 @@ class NET_Tick : public CNetMessage
 	DECLARE_NET_MESSAGE( Tick );
 
 	NET_Tick() 
-	{
-        m_bReliable = false;
-        m_nTick = 0;
-        m_nLagTick = 0;
+	{ 
+		m_bReliable = false; 
 #if PROTOCOL_VERSION > 10
 		m_flHostFrameTime				= 0;
 		m_flHostFrameTimeStdDeviation	= 0;
 #endif
 	};
 
-	NET_Tick( int tick, int lagTick, float hostFrametime, float hostFrametime_stddeviation ) 
+	NET_Tick( int tick, float hostFrametime, float hostFrametime_stddeviation ) 
 	{ 
-		m_bReliable = false;
-        m_nTick     = tick;
-        m_nLagTick = lagTick; 
+		m_bReliable = false; 
+		m_nTick = tick; 
 #if PROTOCOL_VERSION > 10
 		m_flHostFrameTime			= hostFrametime;
 		m_flHostFrameTimeStdDeviation	= hostFrametime_stddeviation;
@@ -169,8 +166,7 @@ class NET_Tick : public CNetMessage
 	};
 	
 public:
-	int			m_nTick;
-	int         m_nLagTick; 
+	int			m_nTick; 
 #if PROTOCOL_VERSION > 10
 	float		m_flHostFrameTime;
 	float		m_flHostFrameTimeStdDeviation;
@@ -225,7 +221,6 @@ class CLC_Move : public CNetMessage
 public:
 	int				m_nBackupCommands;
 	int				m_nNewCommands;
-	int				m_nLastSequenceNumber;
 	int				m_nLength;
 	bf_read			m_DataIn;
 	bf_write		m_DataOut;
@@ -736,17 +731,15 @@ class SVC_PacketEntities: public CNetMessage
 	
 public:
 
-	uint64		  m_nSnapshotTickCount;
-	CommandInfo_t m_CommandInfo;
-	int			  m_nMaxEntries;
-	int			  m_nUpdatedEntries;
-	bool		  m_bIsDelta;	
-	bool		  m_bUpdateBaseline;
-	int			  m_nBaseline;
-	int			  m_nDeltaFrom;
-	int			  m_nLength;
-	bf_read		  m_DataIn;
-	bf_write	  m_DataOut;
+	int			m_nMaxEntries;
+	int			m_nUpdatedEntries;
+	bool		m_bIsDelta;	
+	bool		m_bUpdateBaseline;
+	int			m_nBaseline;
+	int			m_nDeltaFrom;
+	int			m_nLength;
+	bf_read		m_DataIn;
+	bf_write	m_DataOut;
 };
 
 class SVC_TempEntities: public CNetMessage

@@ -269,7 +269,7 @@ bool CClientState::ProcessTick( NET_Tick *msg )
 
     m_NetChannel->SetRemoteFramerate(msg->m_flHostFrameTime, msg->m_flHostFrameTimeStdDeviation);
 
-    m_ClockDriftMgr.SetServerTick(tick,  msg->m_nLagTick, msg->m_flHostFrameTime, msg->m_flHostFrameTimeStdDeviation);
+    m_ClockDriftMgr.SetServerTick( tick );
 
     // Remember this for GetLastTimeStamp().
     m_flLastServerTickTime = tick * host_state.interval_per_tick;
@@ -809,80 +809,52 @@ bool CClientState::ProcessEntityMessage(SVC_EntityMessage *msg)
 
 bool CClientState::ProcessPacketEntities( SVC_PacketEntities *msg )
 {
-	m_nServerCommandQueueCount				   = msg->m_CommandInfo.m_nNumberOfCmdsInQueue;
-	m_nCmdSequencesAck						   = msg->m_CommandInfo.m_nLastCmdSequenceRan;
-	m_nSnapshotTickCount					   = msg->m_nSnapshotTickCount;
-	g_ClientGlobalVariables.snapshot_tickcount = m_nSnapshotTickCount;
-
-	auto DoProcessPacketEntities = [&]()
+	if ( !msg->m_bIsDelta )
 	{
-		if ( !msg->m_bIsDelta )
-		{
-			// We might do that
-			g_ClientGlobalVariables.predicted_snapshot_tickcount = 0;
-			// Delta too old or is initial message
-#ifndef _XBOX
-			// we can start recording now that we've received an uncompressed packet
-			demorecorder->SetSignonState( SIGNONSTATE_FULL );
+		// Delta too old or is initial message
+#ifndef _XBOX			
+		// we can start recording now that we've received an uncompressed packet
+		demorecorder->SetSignonState( SIGNONSTATE_FULL );
 #endif
-			// Tell prediction that we're recreating entities due to an uncompressed packet arriving
-			if ( g_pClientSidePrediction )
-			{
-				g_pClientSidePrediction->OnReceivedUncompressedPacket();
-			}
-		}
-		else
+		// Tell prediction that we're recreating entities due to an uncompressed packet arriving
+		if ( g_pClientSidePrediction  )
 		{
-			if ( m_nDeltaTick == -1 )
-			{
-				// we requested a full update but still got a delta compressed packet. ignore it.
-				return true;
-			}
-
-			// TODO_ENHANCED:
-			// Correct predicted snapshot tick count if we're drifting too much from server tick count.
-			// It's not a precise measurement, because interpolation amount won't be exactly matching with the one
-			// client asked, but it's fine, we target smooth interpolation for non predicted entities at all cost.
-			if ( g_ClientGlobalVariables.predicted_snapshot_tickcount < m_nSnapshotTickCount )
-			{
-				g_ClientGlobalVariables.predicted_snapshot_tickcount = m_nSnapshotTickCount;
-			}
-
-			// Preprocessing primarily does client prediction. So if we're processing deltas--do it
-			// otherwise, we're about to be told exactly what the state of everything is--so skip it.
-			CL_PreprocessEntities(); // setup client prediction
+			g_pClientSidePrediction->OnReceivedUncompressedPacket();
 		}
-
-		TRACE_PACKET( ( "CL Receive (%d <-%d)\n", m_nCurrentSequence, msg->m_nDeltaFrom ) );
-		TRACE_PACKET( ( "CL Num Ents (%d)\n", msg->m_nUpdatedEntries ) );
-
-		if ( g_pLocalNetworkBackdoor )
+	}
+	else
+	{
+		if ( m_nDeltaTick == -1  )
 		{
-			if ( m_nSignonState == SIGNONSTATE_SPAWN )
-			{
-				// We are done with signon sequence.
-				SetSignonState( SIGNONSTATE_FULL, m_nServerCount );
-			}
-
-			// ignore message, all entities are transmitted using fast local memcopy routines
-			m_nDeltaTick = GetServerTickCount();
+			// we requested a full update but still got a delta compressed packet. ignore it.
 			return true;
 		}
 
-		if ( !CL_ProcessPacketEntities( msg ) )
-			return false;
+		// Preprocessing primarily does client prediction. So if we're processing deltas--do it
+		// otherwise, we're about to be told exactly what the state of everything is--so skip it.
+		CL_PreprocessEntities(); // setup client prediction
+	}
+	
+	TRACE_PACKET(( "CL Receive (%d <-%d)\n", m_nCurrentSequence, msg->m_nDeltaFrom ));
+	TRACE_PACKET(( "CL Num Ents (%d)\n", msg->m_nUpdatedEntries ));
 
-		return CBaseClientState::ProcessPacketEntities( msg );
-	};
+	if ( g_pLocalNetworkBackdoor )
+	{
+		if ( m_nSignonState == SIGNONSTATE_SPAWN  )
+		{	
+			// We are done with signon sequence.
+			SetSignonState( SIGNONSTATE_FULL, m_nServerCount );
+		}
 
-	auto ret = DoProcessPacketEntities();
+		// ignore message, all entities are transmitted using fast local memcopy routines
+		m_nDeltaTick = GetServerTickCount();
+		return true;
+	}
+	
+	if ( !CL_ProcessPacketEntities ( msg ) )
+		return false;
 
-	// Let prediction copy off pristine data and report any errors, etc.
-	g_pClientSidePrediction->PostNetworkDataReceived( m_nCmdSequencesAck );
-
-	m_nLastCmdSequencesAck = m_nCmdSequencesAck;
-
-	return ret;
+	return CBaseClientState::ProcessPacketEntities( msg );
 }
 
 bool CClientState::ProcessTempEntities( SVC_TempEntities *msg )

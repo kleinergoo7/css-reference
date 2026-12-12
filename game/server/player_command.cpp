@@ -31,9 +31,7 @@ extern CMoveData *g_pMoveData;	// This is a global because it is subclassed by e
 extern ConVar sv_noclipduringpause;
 extern void ServiceEventQueue(CBaseEntity* pActivator);
 
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 ConVar sv_maxusrcmdprocessticks_warning( "sv_maxusrcmdprocessticks_warning", "-1", FCVAR_NONE, "Print a warning when user commands get dropped due to insufficient usrcmd ticks allocated, number of seconds to throttle, negative disabled" );
-#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: 
@@ -323,7 +321,6 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 {
 	const float playerFrameTime = player->m_bGamePaused ? 0 : TICK_INTERVAL;
 
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 	const float flTimeAllowedForProcessing = player->ConsumeMovementTimeForUserCmdProcessing( playerFrameTime );
 	if ( !player->IsBot() && ( flTimeAllowedForProcessing < playerFrameTime ) )
 	{
@@ -341,12 +338,9 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 		}
 		return; // Don't process this command
     }
-#endif
 
 	gpGlobals->frametime = playerFrameTime;
 	gpGlobals->curtime	 = player->m_nTickBase * TICK_INTERVAL;
-
-	player->m_bTeleportedThisTick = false;
 
 	StartCommand( player, ucmd );
 
@@ -457,11 +451,7 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	moveHelper->ProcessImpacts();
 	VPROF_SCOPE_END();
 
-	lagcompensation->StartLagCompensation( player, player->GetCurrentCommand() );
-
 	RunPostThink( player );
-
-	lagcompensation->FinishLagCompensation( player );
 
 	ServiceEventQueue( player );
 
@@ -473,7 +463,5 @@ void CPlayerMove::RunCommand ( CBasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	if ( gpGlobals->frametime > 0 )
 	{
 		player->m_nTickBase++;
-		// We don't keep track here how many user commands were processed, it's fine as long we know we atleast processed one command per tick.
-		player->m_nSimulatedTickCount = CBaseEntity::m_nGlobalSimulatedTickCount;
 	}
 }

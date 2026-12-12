@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "gamemovement.h"
 #include "cs_gamerules.h"
 #include "iconvar.h"

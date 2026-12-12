@@ -49,7 +49,7 @@ public:
 	//     [server_current_Tick * tick_interval]
 	//
 	//   - While rendering, this is the exact client clock 
-	//     [client_current_tick * tick_interval + interpolation_amount_frac]
+	//     [client_current_tick * tick_interval + interpolation_amount]
 	//
 	//   - During prediction, this is based on the client's current tick:
 	//     [client_current_tick * tick_interval]
@@ -62,23 +62,18 @@ public:
 
 	// Simulation ticks
 	int				tickcount;
-	int             currenttick;
-	uint64			snapshot_tickcount;
-	uint64			predicted_snapshot_tickcount;
 
 	// Simulation tick interval
 	float			interval_per_tick;
 
 	// interpolation amount ( client-only ) based on fraction of next tick which has elapsed
-	float			interpolation_amount_frac;
-	float           next_interpolation_amount_frac;
+	float			interpolation_amount;
 	int				simTicksThisFrame;
 
 	int				network_protocol;
 
 	// current saverestore data
 	CSaveRestoreData *pSaveData;
-    bool			client_taking_screenshot;
 
 private:
 	// Set to true in client code.

@@ -7,15 +7,10 @@
 
 #include "cbase.h"
 #include "cdll_bounded_cvars.h"
-#include "cdll_client_int.h"
 #include "convar_serverbounded.h"
-#include "icvar.h"
-#include "shareddefs.h"
 #include "tier0/icommandline.h"
-#include "interpolatedvar.h"
 
-// 150ms should be enough
-constexpr auto g_flDefaultTimeToInterpolate = 0.15f;
+
 bool g_bForceCLPredictOff = false;
 
 // ------------------------------------------------------------------------------------------ //
@@ -27,7 +22,7 @@ class CBoundedCvar_Predict : public ConVar_ServerBounded
 public:
 	CBoundedCvar_Predict() :
 	  ConVar_ServerBounded( "cl_predict", 
-		  "1.0",
+		  "1.0", 
 #if defined(DOD_DLL) || defined(CSTRIKE_DLL)
 		  FCVAR_USERINFO | FCVAR_CHEAT, 
 #else
@@ -57,40 +52,93 @@ public:
 };
 
 static CBoundedCvar_Predict cl_predict_var;
-ConVar_ServerBounded* cl_predict = &cl_predict_var;
+ConVar_ServerBounded *cl_predict = &cl_predict_var;
 
-ConVar cl_interpolation_amount( "cl_interpolation_amount",
-								"0",
-								FCVAR_ARCHIVE,
-								"Target time at least to interpolate entities with (will be rounded to a tick interval). 0 is default (150ms).",
-								true,
-								0.0,
-								true,
-								1.0 );
 
-ConVar cl_interp_type( "cl_interp_type",
-					   "0",
-					   FCVAR_NOT_CONNECTED | FCVAR_ARCHIVE | FCVAR_USERINFO,
-					   "0) Linear 1) Hermite",
-					   true,
-					   0.0f,
-					   true,
-					   ( float )( CInterpolationType::MAX_AND_NOT_SET - 1 ) );
 
-int GetClientInterpolationAmountInTicks()
+// ------------------------------------------------------------------------------------------ //
+// cl_interp_ratio.
+// ------------------------------------------------------------------------------------------ //
+
+class CBoundedCvar_InterpRatio : public ConVar_ServerBounded
 {
-	static ConVarRef cl_interpolate( "cl_interpolate" );
+public:
+	CBoundedCvar_InterpRatio() :
+	  ConVar_ServerBounded( "cl_interp_ratio", 
+		  "2.0", 
+		  FCVAR_USERINFO | FCVAR_NOT_CONNECTED, 
+		  "Sets the interpolation amount (final amount is cl_interp_ratio / cl_updaterate)." )
+	  {
+	  }
 
-	if ( !cl_interpolate.GetBool() )
+	  virtual float GetFloat() const
+	  {
+		  static const ConVar *pMin = g_pCVar->FindVar( "sv_client_min_interp_ratio" );
+		  static const ConVar *pMax = g_pCVar->FindVar( "sv_client_max_interp_ratio" );
+		  if ( pMin && pMax && pMin->GetFloat() != -1 )
+		  {
+			  return clamp( GetBaseFloatValue(), pMin->GetFloat(), pMax->GetFloat() );
+		  }
+		  else
+		  {
+			  return GetBaseFloatValue();
+		  }
+	  }
+};
+
+static CBoundedCvar_InterpRatio cl_interp_ratio_var;
+ConVar_ServerBounded *cl_interp_ratio = &cl_interp_ratio_var;
+
+
+// ------------------------------------------------------------------------------------------ //
+// cl_interp
+// ------------------------------------------------------------------------------------------ //
+
+class CBoundedCvar_Interp : public ConVar_ServerBounded
+{
+public:
+	CBoundedCvar_Interp() :
+	  ConVar_ServerBounded( "cl_interp", 
+		  "0.1", 
+		  FCVAR_USERINFO | FCVAR_NOT_CONNECTED, 
+		  "Sets the interpolation amount (bounded on low side by server interp ratio settings).", true, 0.0f, true, 0.5f )
+	  {
+	  }
+
+	  virtual float GetFloat() const
+	  {
+		  static const ConVar *pUpdateRate = g_pCVar->FindVar( "cl_updaterate" );
+		  static const ConVar *pMin = g_pCVar->FindVar( "sv_client_min_interp_ratio" );
+		  if ( pUpdateRate && pMin && pMin->GetFloat() != -1 )
+		  {
+			  return MAX( GetBaseFloatValue(), pMin->GetFloat() / pUpdateRate->GetFloat() );
+		  }
+		  else
+		  {
+			  return GetBaseFloatValue();
+		  }
+	  }
+};
+
+static CBoundedCvar_Interp cl_interp_var;
+ConVar_ServerBounded *cl_interp = &cl_interp_var;
+
+float GetClientInterpAmount()
+{
+	static const ConVar *pUpdateRate = g_pCVar->FindVar( "cl_updaterate" );
+	if ( pUpdateRate )
 	{
-		return 0;
+		// #define FIXME_INTERP_RATIO
+		return MAX( cl_interp->GetFloat(), cl_interp_ratio->GetFloat() / pUpdateRate->GetFloat() );
 	}
-
-	// Some sane defaults
-	if ( cl_interpolation_amount.GetFloat() <= 0 || cl_interpolation_amount.GetFloat() > 1.0 )
+	else
 	{
-		return TIME_TO_TICKS( g_flDefaultTimeToInterpolate );
+		if (!CommandLine()->FindParm("-hushasserts"))
+		{
+			AssertMsgOnce( false, "GetInterpolationAmount: can't get cl_updaterate cvar." );
+		}
+	
+		return 0.1;
 	}
-
-	return TIME_TO_TICKS( cl_interpolation_amount.GetFloat() );
 }
+

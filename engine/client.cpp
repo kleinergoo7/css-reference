@@ -626,38 +626,30 @@ float CClientState::GetFrameTime() const
 
 float CClientState::GetClientInterpAmount()
 {
-	static const ConVar* cl_interpolate = g_pCVar->FindVar( "cl_interpolate" );
-
-	if ( !cl_interpolate->GetBool() )
+	// we need client cvar cl_interp_ratio
+	static const ConVar *s_cl_interp_ratio = NULL;
+	if ( !s_cl_interp_ratio )
 	{
-		return 0.0f;
+		s_cl_interp_ratio = g_pCVar->FindVar( "cl_interp_ratio" );
+		if ( !s_cl_interp_ratio )
+			return 0.1f;
 	}
-
-	// TODO_ENHANCED: modify me if you modify others.
-	constexpr auto g_flDefaultTimeToInterpolate	  = 0.15f;
-	constexpr auto MAX_INTERPOLATION_TICK_HISTORY = 128;
-
-	auto nDefaultTicksToInterpolate = TIME_TO_TICKS( g_flDefaultTimeToInterpolate );
-
-	static const ConVar* s_cl_interpolation_amount = NULL;
-	if ( !s_cl_interpolation_amount )
+	static const ConVar *s_cl_interp = NULL;
+	if ( !s_cl_interp )
 	{
-		s_cl_interpolation_amount = g_pCVar->FindVar( "cl_interpolation_amount" );
-		if ( !s_cl_interpolation_amount )
-		{
-			return TICKS_TO_TIME( nDefaultTicksToInterpolate );
-		}
+		s_cl_interp = g_pCVar->FindVar( "cl_interp" );
+		if ( !s_cl_interp )
+			return 0.1f;
 	}
+		
+	float flInterpRatio = s_cl_interp_ratio->GetFloat();
+	float flInterp = s_cl_interp->GetFloat();
 
-	auto nWantedInterpTime = s_cl_interpolation_amount->GetFloat();
-	auto nInterpTicks	   = nDefaultTicksToInterpolate;
-
-	if ( nWantedInterpTime > 0 && nWantedInterpTime <= 1.0 )
-	{
-		nInterpTicks = TIME_TO_TICKS( nWantedInterpTime );
-	}
-
-	return TICKS_TO_TIME( nInterpTicks );
+	const ConVar_ServerBounded *pBounded = static_cast<const ConVar_ServerBounded*>( s_cl_interp_ratio );
+	if ( pBounded )
+		flInterpRatio = pBounded->GetFloat();
+	//#define FIXME_INTERP_RATIO
+	return max( flInterpRatio / cl_updaterate->GetFloat(), flInterp );
 }
 
 //-----------------------------------------------------------------------------
@@ -753,8 +745,7 @@ bool CClientState::FullConnect( netadr_t &adr )
 	// we didn't send commands yet
 	chokedcommands = 0;
 
-	g_ClientGlobalVariables.predicted_snapshot_tickcount = 0;
-	
+		
 	// Report connection success.
 	if ( Q_stricmp("loopback", adr.ToString() ) )
 	{

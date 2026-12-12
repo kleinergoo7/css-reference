@@ -11,7 +11,6 @@
 #pragma once
 #endif
 
-#include "interpolatedvar.h"
 
 // PlayerUse defines
 #define	PLAYER_USE_RADIUS	80.f
@@ -55,53 +54,13 @@ enum stepsoundtimes_t
 
 void CopySoundNameWithModifierToken( char *pchDest, const char *pchSource, int nMaxLenInChars, const char *pchToken );
 
-// TODO_ENHANCED: checks if this affects vehicles properly too! It should.
+// Shared header file for players
 #if defined( CLIENT_DLL )
 #define CBasePlayer C_BasePlayer
+#include "c_baseplayer.h"
+#else
+#include "player.h"
 #endif
-
-class CBasePlayer;
-
-struct BasePlayerInterpolationCommandContext
-{
-	enum
-	{
-		BEFORE_MOVEMENT,
-		AFTER_MOVEMENT,
-		MAX
-	};
-
-	BasePlayerInterpolationCommandContext();
-
-	virtual void Start( CBasePlayer* player );
-	virtual void Interpolate( CBasePlayer* player );
-	virtual void Finish( CBasePlayer* player );
-
-	// TODO_ENHANCED:
-	// check if GetLocalAngles is used for camera. (if not can be ignored)
-	// Every variables that are possibly interpolated and used by the camera
-	// We need also to move punchangle code after game movement, but before interpolating.
-	// Basically, there shouldn't be any networked variables being set in PostThink that affects player's camera.
-	struct Data
-	{
-		// QAngle m_angLocalRotation;
-		Vector m_vecLocalOrigin;
-		Vector m_vecViewOffset;
-		// QAngle m_vecPunchAngle;
-		// QAngle m_vecPunchAngleVel;
-	};
-
-	// CInterpolatedVar< QAngle > m_iv_angLocalRotation;
-	CInterpolatedVar< Vector > m_iv_vecLocalOrigin;
-	CInterpolatedVar< Vector > m_iv_vecViewOffset;
-	// CInterpolatedVar< QAngle > m_iv_vecPunchAngle;
-	// CInterpolatedVar< QAngle > m_iv_vecPunchAngleVel;
-
-	Data m_InterpolatedData;
-
-	CInterpolatedVarList m_InterpolatedVariableList;
-};
-
 // Shared header file for players
 #if defined( CLIENT_DLL )
 #include "c_baseplayer.h"

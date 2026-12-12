@@ -1956,14 +1956,6 @@ void CHLTVServer::ReadCompleteDemoFile()
 				// TODO_ENHANCED: do something with this?
 			}
 			break;
-		case dem_usercmd_edictindex:
-			{
-				char bufferIn[0x10000];
-				int  length = sizeof( bufferIn );
-				m_DemoFile.ReadUserCmdWithEdictIndex( bufferIn, length );
-				// TODO_ENHANCED: do something with this?
-			}
-			break;
 		case dem_signon:
 		case dem_packet:
 			{

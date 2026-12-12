@@ -174,7 +174,7 @@ void CHLTVDemoRecorder::WriteServerInfo()
 	serverinfo.WriteToBuffer( msg );
 
 	// send first tick
-	NET_Tick signonTick( m_nSignonTick, m_nClientTick, 0, 0 );
+	NET_Tick signonTick( m_nSignonTick, 0, 0 );
 	signonTick.WriteToBuffer( msg );
 
 	// write stringtable baselines
@@ -346,7 +346,7 @@ void CHLTVDemoRecorder::WriteFrame( CHLTVFrame *pFrame )
 	//now send snapshot data
 
 	// send tick time
-	NET_Tick tickmsg( pFrame->tick_count, m_nClientTick, host_frametime_unbounded, host_frametime_stddeviation );
+	NET_Tick tickmsg( pFrame->tick_count, host_frametime_unbounded, host_frametime_stddeviation );
 	tickmsg.WriteToBuffer( msg );
 
 

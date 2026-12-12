@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 
 #include "decals.h"
 #include "effect_dispatch_data.h"
@@ -57,9 +58,6 @@ ConVar hl2_episodic( "hl2_episodic", "0", FCVAR_REPLICATED );
 
 
 #ifdef CLIENT_DLL
-#include "css_enhanced/c_entityinput.h"
-#include "css_enhanced/c_entityoutput.h"
-#include "css_enhanced/c_eventqueue.h"
 #else
 #include "eventqueue.h"
 #endif
@@ -75,8 +73,11 @@ ConVar hl2_episodic( "hl2_episodic", "0", FCVAR_REPLICATED );
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-extern bool ParseKeyvalue( void *pObject, typedescription_t *pFields, int iNumFields, const char *szKeyName, const char *szValue );
-extern bool ExtractKeyvalue( void *pObject, typedescription_t *pFields, int iNumFields, const char *szKeyName, char *szValue, int iMaxLen );
+#ifdef GAME_DLL
+	ConVar ent_debugkeys( "ent_debugkeys", "" );
+	extern bool ParseKeyvalue( void *pObject, typedescription_t *pFields, int iNumFields, const char *szKeyName, const char *szValue );
+	extern bool ExtractKeyvalue( void *pObject, typedescription_t *pFields, int iNumFields, const char *szKeyName, char *szValue, int iMaxLen );
+#endif
 
 bool CBaseEntity::m_bAllowPrecache = false;
 int  CBaseEntity::m_nPredictionRandomSeed = -1;
@@ -342,11 +343,6 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 		*s = '\0';
 	}
 
-	// TODO_ENHANCED: If you have bug with position/angles for func_door and props, this is the problem.
-#ifdef CLIENT_DLL
-	// if ( IsClientCreated() )
-	{
-#endif
 		if ( FStrEq( szKeyName, "basevelocity" ) )
 		{
 			Vector vecBaseVelocity;
@@ -465,28 +461,60 @@ bool CBaseEntity::KeyValue( const char *szKeyName, const char *szValue )
 			return true;
 		}
 
-		if ( FStrEq( szKeyName, "targetname" ) )
-		{
-			m_iName = AllocPooledString( szValue );
-			return true;
-		}
-
-#ifdef CLIENT_DLL
+#ifdef GAME_DLL	
+	
+	if ( FStrEq( szKeyName, "targetname" ) )
+	{
+		m_iName = AllocPooledString( szValue );
+		return true;
 	}
-#endif
 
 	// loop through the data description, and try and place the keys in
-	for ( datamap_t *dmap = GetDataDescMap(); dmap != NULL; dmap = dmap->baseMap )
+	if ( !*ent_debugkeys.GetString() )
 	{
-		if ( ::ParseKeyvalue(this, dmap->dataDesc, dmap->dataNumFields, szKeyName, szValue) )
+		for ( datamap_t *dmap = GetDataDescMap(); dmap != NULL; dmap = dmap->baseMap )
 		{
-			DevMsg( DLL_NAME "(%s-%s) key: %-16s value: %s\n", dmap->dataClassName, STRING(m_iClassname), szKeyName, szValue );
-			return true;
+			if ( ::ParseKeyvalue(this, dmap->dataDesc, dmap->dataNumFields, szKeyName, szValue) )
+				return true;
 		}
 	}
+	else
+	{
+		// debug version - can be used to see what keys have been parsed in
+		bool printKeyHits = false;
+		const char *debugName = "";
 
-	DevMsg( DLL_NAME "!! (%s) key not handled: \"%s\" \"%s\"\n", STRING(m_iClassname), szKeyName, szValue );
+		if ( *ent_debugkeys.GetString() && !Q_stricmp(ent_debugkeys.GetString(), STRING(m_iClassname)) )
+		{
+			// Msg( "-- found entity of type %s\n", STRING(m_iClassname) );
+			printKeyHits = true;
+			debugName = STRING(m_iClassname);
+		}
 
+		// loop through the data description, and try and place the keys in
+		for ( datamap_t *dmap = GetDataDescMap(); dmap != NULL; dmap = dmap->baseMap )
+		{
+			if ( !printKeyHits && *ent_debugkeys.GetString() && !Q_stricmp(dmap->dataClassName, ent_debugkeys.GetString()) )
+			{
+				// Msg( "-- found class of type %s\n", dmap->dataClassName );
+				printKeyHits = true;
+				debugName = dmap->dataClassName;
+			}
+
+			if ( ::ParseKeyvalue(this, dmap->dataDesc, dmap->dataNumFields, szKeyName, szValue) )
+			{
+				if ( printKeyHits )
+					Msg( "(%s) key: %-16s value: %s\n", debugName, szKeyName, szValue );
+				
+				return true;
+			}
+		}
+
+		if ( printKeyHits )
+			Msg( "!! (%s) key not handled: \"%s\" \"%s\"\n", STRING(m_iClassname), szKeyName, szValue );
+	}
+
+#endif
 
 	// key hasn't been handled
 	return false;
@@ -584,16 +612,14 @@ bool CBaseEntity::GetKeyValue( const char *szKeyName, char *szValue, int iMaxLen
 		return true;
 	}
 
-// #ifdef GAME_DLL	
+#ifdef GAME_DLL	
 	
 	if ( FStrEq( szKeyName, "targetname" ) )
 	{
 		Q_snprintf( szValue, iMaxLen, "%s", STRING( GetEntityName() ) );
 		return true;
 	}
-// #endif
 
-	// TODO_ENHANCED: check if that's correct
 	if ( FStrEq( szKeyName, "classname" ) )
 	{
 		Q_snprintf( szValue, iMaxLen, "%s", GetClassname() );
@@ -605,6 +631,7 @@ bool CBaseEntity::GetKeyValue( const char *szKeyName, char *szValue, int iMaxLen
 		if ( ::ExtractKeyvalue( this, dmap->dataDesc, dmap->dataNumFields, szKeyName, szValue, iMaxLen ) )
 			return true;
 	}
+#endif
 
 	return false;
 }
@@ -1178,8 +1205,8 @@ void CBaseEntity::VPhysicsUpdate( IPhysicsObject *pPhysics )
 				SetCollisionGroup( COLLISION_GROUP_DEBRIS );
 			}
 
-			PhysicsTouchTriggers( &prevOrigin );
 #ifndef CLIENT_DLL
+			PhysicsTouchTriggers( &prevOrigin );
 			PhysicsRelinkChildren(gpGlobals->frametime);
 #endif
 		}
@@ -2557,6 +2584,11 @@ bool CBaseEntity::IsToolRecording() const
 
 #endif
 
+// LOCAL (retail parity): the input-handling block below (AcceptInput, Input*
+// handlers, PhysicsTouchTriggers impl, AddOutput) was moved here from the
+// server file by the enhanced fork and compiled for the client too. Baseline
+// compiles it server-only; guard it so the client build matches baseline.
+#ifndef CLIENT_DLL
 ConVar ent_messages_draw( "ent_messages_draw", "0", FCVAR_CHEAT, "Visualizes all entity input/output activity." );
 
 //-----------------------------------------------------------------------------
@@ -3076,3 +3108,5 @@ void CBaseEntity::InputAddOutput( inputdata_t &inputdata )
 		Warning("AddOutput input fired with bad string. Format: <output name> <targetname>,<inputname>,<parameter>,<delay>,<max times to fire (-1 == infinite)>\n");
 	}
 }
+
+#endif // !CLIENT_DLL (enhanced input block guard)

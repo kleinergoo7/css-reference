@@ -41,8 +41,6 @@ ConVar sv_namechange_cooldown_seconds( "sv_namechange_cooldown_seconds", "30.0",
 ConVar sv_netspike_on_reliable_snapshot_overflow( "sv_netspike_on_reliable_snapshot_overflow", "0", FCVAR_NONE, "If nonzero, the server will dump a netspike trace if a client is dropped due to reliable snapshot overflow" );
 ConVar sv_netspike_sendtime_ms( "sv_netspike_sendtime_ms", "0", FCVAR_NONE, "If nonzero, the server will dump a netspike trace if it takes more than N ms to prepare a snapshot to a single client.  This feature does take some CPU cycles, so it should be left off when not in use." );
 ConVar sv_netspike_output( "sv_netspike_output", "1", FCVAR_NONE, "Where the netspike data be written?  Sum of the following values: 1=netspike.txt, 2=ordinary server log" );
-ConVar sv_send_snapshot_on_tcp( "sv_send_snapshot_on_tcp", "1" );
-
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
@@ -280,7 +278,6 @@ void CBaseClient::Clear()
 
 	Q_memset( m_nCustomFiles, 0, sizeof(m_nCustomFiles) );
 
-	m_CommandInfo = {};
 }
 
 bool CBaseClient::SetSignonState(int state, int spawncount)
@@ -535,7 +532,7 @@ void CBaseClient::SpawnPlayer( void )
 	}
 
 	// Set client clock to match server's
-	NET_Tick tick( m_Server->GetTick(), m_nClientTick, host_frametime_unbounded, host_frametime_stddeviation );
+	NET_Tick tick( m_Server->GetTick(), host_frametime_unbounded, host_frametime_stddeviation );
 	SendNetMsg( tick, true );
 	
 	// Spawned into server, not fully active, though
@@ -725,7 +722,7 @@ bool CBaseClient::SendServerInfo( void )
 	// send first tick
 	m_nSignonTick = m_Server->m_nTickCount;
 	
-	NET_Tick signonTick( m_nSignonTick, m_nClientTick, 0, 0 );
+	NET_Tick signonTick( m_nSignonTick, 0, 0 );
 	signonTick.WriteToBuffer( msg );
 
 	// write stringtable baselines
@@ -801,12 +798,8 @@ void CBaseClient::ConnectionStart(INetChannel *chan)
 
 bool CBaseClient::ProcessTick( NET_Tick *msg )
 {
-    m_NetChannel->SetRemoteFramerate(msg->m_flHostFrameTime, msg->m_flHostFrameTimeStdDeviation);
-    if (msg->m_nLagTick != -1)
-    {
-        m_nClientTick = msg->m_nLagTick;
-    }
-    return UpdateAcknowledgedFramecount( msg->m_nTick );
+	m_NetChannel->SetRemoteFramerate( msg->m_flHostFrameTime, msg->m_flHostFrameTimeStdDeviation );
+	return UpdateAcknowledgedFramecount( msg->m_nTick );
 }
 
 bool CBaseClient::ProcessStringCmd( NET_StringCmd *msg )
@@ -1191,7 +1184,7 @@ write_again:
 	}
 
 	// send tick time
-	NET_Tick tickmsg( sv.m_nTickCount, m_nClientTick, host_frametime_unbounded, host_frametime_stddeviation );
+	NET_Tick tickmsg( sv.m_nTickCount, host_frametime_unbounded, host_frametime_stddeviation );
 
 	StartTrace( msg );
 
@@ -1307,14 +1300,7 @@ write_again:
 		VPROF_BUDGET( "SendSnapshot Transmit Full", VPROF_BUDGETGROUP_OTHER_NETWORKING );
 
 		// transmit snapshot as reliable data chunk
-		if ( sv_send_snapshot_on_tcp.GetBool() )
-		{
-			bSendOK = m_NetChannel->SendReliableIMMM( msg );
-		}
-		else
-		{
-			bSendOK = m_NetChannel->SendData( msg );
-		}
+		bSendOK = m_NetChannel->SendData( msg );
 
 		bSendOK = bSendOK && m_NetChannel->Transmit();
 
@@ -1326,28 +1312,9 @@ write_again:
 	{
 		VPROF_BUDGET( "SendSnapshot Transmit Delta", VPROF_BUDGETGROUP_OTHER_NETWORKING );
 
-		if ( sv_send_snapshot_on_tcp.GetBool() )
-		{
-			// TODO_ENHANCED: force reliable TCP entity data for lag compensation, we keep user cmd with udp
-			bSendOK = m_NetChannel->SendReliableIMMM( msg );
-		}
-		else
-		{
-			bSendOK = m_NetChannel->SendData( msg, false );
-		}
+		// just send it as unreliable snapshot
+		bSendOK = m_NetChannel->SendDatagram( &msg ) > 0;
 	}
-
-	// TODO_ENHANCED: FIXME, we need to send nops... yes...  otherwise it doesn't send anything.
-	// One day, maybe we could get rid of UDP to get more reliable surf/bhop gameplay
-	static bf_write nopmsg = []()
-	{
-		ALIGN4 static char buffer[32] ALIGN4_POST;
-		bf_write bf( buffer, sizeof( buffer ) );
-		bf.WriteUBitLong( net_NOP, NETMSG_TYPE_BITS );
-		return bf;
-	}();
-
-	bSendOK = m_NetChannel->SendDatagram( &nopmsg );
 
 	if ( bSendOK )
 	{

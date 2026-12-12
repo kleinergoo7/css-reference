@@ -36,7 +36,6 @@
 #include "toolframework/itoolentity.h"
 #include "tier0/threadtools.h"
 
-#include "css_enhanced/c_entityoutput.h"
 
 class C_Team;
 class IPhysicsObject;
@@ -77,21 +76,35 @@ enum CollideType_t
 	ENTITY_SHOULD_RESPOND
 };
 
-//
-// Structure passed to input handlers.
-//
-struct inputdata_t
-{
-	CBaseEntity *pActivator;		// The entity that initially caused this chain of output events.
-	CBaseEntity *pCaller;			// The entity that fired this particular output.
-	variant_t value;				// The data parameter for this output.
-	int nOutputID;					// The unique ID of the output that was fired.
-};
 
 																	
 
 #define DECLARE_INTERPOLATION()
 
+
+class VarMapEntry_t
+{
+	
+
+public:
+	unsigned short		type;
+	unsigned short		m_bNeedsToInterpolate;	// Set to false when this var doesn't
+												// need Interpolate() called on it anymore.
+	void				*data;
+	IInterpolatedVar	*watcher;
+};
+
+struct VarMapping_t
+{
+	VarMapping_t()
+	{
+		m_nInterpolatedEntries = 0;
+	}
+
+	CUtlVector< VarMapEntry_t >	m_Entries;
+	int							m_nInterpolatedEntries;
+	float						m_lastInterpolationTime;
+};
 
 // How many data slots to use when in multiplayer.
 // This was increased because now svc_PacketEntities are reliable data.
@@ -361,8 +374,8 @@ public:
 	virtual void					SetThinkHandle( ClientThinkHandle_t hThink );
 
 public:
-	void AddVar( IInterpolatedVar* watcher );
-	void RemoveVar( IInterpolatedVar* watcher );
+	void AddVar( void *data, IInterpolatedVar *watcher, int type, bool bSetup=false );
+	void RemoveVar( void *data, bool bAssert=true );
 
 public:
 	// An inline version the game code can use
@@ -671,10 +684,18 @@ public:
 	virtual bool					IsSelfAnimating();
 
 	// Set appropriate flags and store off data when these fields are about to change
-	virtual	void					OnLatchInterpolatedVariables( CIVLatchType LatchType, bool bUpdateLastNetworkedValue = true );
+	virtual	void					OnLatchInterpolatedVariables( int flags );
+	float							GetLastChangeTime( int flags );
+	void							Interp_UpdateInterpolationAmounts( VarMapping_t *map );
+	void							Interp_SetupMappings( VarMapping_t *map );
+	void							Interp_RestoreToLastNetworked( VarMapping_t *map );
+	int								Interp_Interpolate( VarMapping_t *map, float currentTime );
+	float							GetInterpolationAmount( int flags );
+	static void						CheckCLInterpChanged();
+	VarMapping_t* GetVarMapping();
 	// For predictable entities, stores last networked value
 	void							OnStoreLastNetworkedValue();
-	void							ClearInterpolationHistory( CIVLatchType LatchType );
+	void							Interp_Reset( VarMapping_t *map );
 
 	// Initialize things given a new model.
 	virtual CStudioHdr				*OnNewModel();
@@ -687,7 +708,7 @@ public:
 	virtual void					ResetLatched();
 
 	// Interpolate the position for rendering
-	virtual bool					Interpolate( size_t nAmountOfTicks, float flInterpolationAmountFrac );
+	virtual bool					Interpolate( float currentTime );
 
 	// Did the object move so far that it shouldn't interpolate?
 	bool							Teleported( void );
@@ -971,7 +992,6 @@ public:
 	bool							IsWorld() { return entindex() == 0; }
 	/////////////////
 
-    virtual bool					IsTrigger( void ) { return false; };
 	virtual bool					IsPlayer( void ) const { return false; };
 	virtual bool					IsBaseCombatCharacter( void ) { return false; };
 	virtual C_BaseCombatCharacter	*MyCombatCharacterPointer( void ) { return NULL; }
@@ -1110,6 +1130,11 @@ public:
 	bool	WillSimulateGamePhysics();
 	int		GetFirstThinkTick();	// get first tick thinking on any context
 
+	float	GetAnimTime() const;
+	void	SetAnimTime( float at );
+	float	GetSimulationTime() const;
+	void	SetSimulationTime( float st );
+
 	float	GetCreateTime()										{ return m_flCreateTime; }
 	void	SetCreateTime( float flCreateTime )					{ m_flCreateTime = flCreateTime; }
 
@@ -1146,7 +1171,7 @@ protected:
 	// Interpolate entity
 	static void ProcessTeleportList();
 	static void ProcessInterpolatedList();
-	static void DebugCheckInterpolatedVar();
+	static void CheckInterpolatedVarParanoidMeasurement();
 
 	// overrideable rules if an entity should interpolate
 	virtual bool ShouldInterpolate();
@@ -1173,7 +1198,7 @@ protected:
 
 	// Returns INTERPOLATE_STOP or INTERPOLATE_CONTINUE.
 	// bNoMoreChanges is set to 1 if you can call RemoveFromInterpolationList on the entity.
-	int BaseInterpolatePart1( size_t nAmountOfTicks, float flInterpolationAmountFrac, Vector &oldOrigin, QAngle &oldAngles, Vector &oldVel, int &bNoMoreChanges );
+	int BaseInterpolatePart1( float &currentTime, Vector &oldOrigin, QAngle &oldAngles, Vector &oldVel, int &bNoMoreChanges );
 	void BaseInterpolatePart2( Vector &oldOrigin, QAngle &oldAngles, Vector &oldVel, int nChangeFlags );
 
 
@@ -1248,6 +1273,13 @@ private:
 	const model_t					*model;
 
 public:	
+	// Time animation sequence or frame was last changed
+	float							m_flAnimTime;
+	float							m_flOldAnimTime;
+
+	float							m_flSimulationTime;
+	float							m_flOldSimulationTime;
+
 	float							m_flCreateTime;
 
 	byte							m_ubInterpolationFrame;
@@ -1629,9 +1661,7 @@ public: // CSSENHANCED
 	virtual void MoveDone( void ) { if (m_pfnMoveDone) (this->*m_pfnMoveDone)();};
 	// handles an input (usually caused by outputs)
 	// returns true if the the value in the pass in should be set, false if the input is to be ignored
-	virtual bool 			AcceptInput( const char *szInputName, CBaseEntity *pActivator, CBaseEntity *pCaller, variant_t Value, int outputID );
 
-	void					PhysicsTouchTriggers( const Vector *pPrevAbsOrigin = NULL );
 
 	float 					GetLocalTime( void ) const;
 	void 					IncrementLocalTime( float flTimeDelta );
@@ -1695,10 +1725,6 @@ public: // CSSENHANCED
 	EHANDLE		m_hDamageFilter;		// The entity that controls who can damage us.
 
 	// User outputs. Fired when the "FireInputX" input is triggered.
-	C_OutputEvent m_OnUser1;
-	C_OutputEvent m_OnUser2;
-	C_OutputEvent m_OnUser3;
-	C_OutputEvent m_OnUser4;
 
 protected:
 
@@ -1727,10 +1753,7 @@ protected:
 	color32 m_PreviousRenderColor;
 #endif
   public:
-	CInterpolatedVarList m_InterpolatedVariableList;
-	uint64 m_nSimulatedTickCount;
-	uint64 m_nInterpolatedSimulatedTickCount;
-	CInterpolatedVar< uint64 > m_iv_nSimulatedTickCount;
+	VarMapping_t m_VarMap;
 	bool m_bIsProcessingFrameInterpolation;
 	size_t m_stAllocateBlock;
 public:
@@ -2172,6 +2195,11 @@ inline Vector	C_BaseEntity::EarPosition( void ) const			// position of ears
 //-----------------------------------------------------------------------------
 // Should we be interpolating?
 //-----------------------------------------------------------------------------
+inline VarMapping_t* C_BaseEntity::GetVarMapping()
+{
+	return &m_VarMap;
+}
+
 inline bool	C_BaseEntity::IsInterpolationEnabled()
 {
 	return s_bInterpolate;

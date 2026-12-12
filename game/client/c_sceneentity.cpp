@@ -174,10 +174,7 @@ void C_SceneEntity::ResetActorFlexesForScene()
 		}
 
 		// Reset the prediction interpolation values.
-		for ( size_t i = 0; i < MAXSTUDIOFLEXCTRL; i++ )
-		{
-			pFlexActor->m_iv_flexWeight[i].Reset();
-		}
+		pFlexActor->m_iv_flexWeight.Reset();
 	}
 }
 

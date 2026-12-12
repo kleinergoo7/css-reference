@@ -36,7 +36,7 @@ ConVar	weaponstay( "mp_weaponstay","0", FCVAR_NOTIFY );
 ConVar	forcerespawn( "mp_forcerespawn","1", FCVAR_NOTIFY );
 ConVar	footsteps( "mp_footsteps","1", FCVAR_NOTIFY );
 #ifdef CSTRIKE_DLL
-ConVar	flashlight( "mp_flashlight","1", FCVAR_NOTIFY );
+ConVar	flashlight( "mp_flashlight","0", FCVAR_NOTIFY ); // retail server.so ctor default "0" [binary] (ctor-scan); CSTRIKE branch was "1"
 #else
 ConVar	flashlight( "mp_flashlight","0", FCVAR_NOTIFY );
 #endif

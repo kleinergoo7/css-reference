@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "basecombatcharacter.h"
 #include "basecombatweapon.h"
 #include "animation.h"

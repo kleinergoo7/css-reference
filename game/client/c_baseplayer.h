@@ -69,7 +69,7 @@ bool IsInFreezeCam( void );
 //-----------------------------------------------------------------------------
 // Purpose: Base Player class
 //-----------------------------------------------------------------------------
-class C_BasePlayer : public C_BaseCombatCharacter
+class C_BasePlayer : public C_BaseCombatCharacter, public CGameEventListener
 {
 public:
 	DECLARE_CLASS( C_BasePlayer, C_BaseCombatCharacter );
@@ -400,13 +400,8 @@ public:
 
 	virtual bool			CanUseFirstPersonCommand( void ){ return true; }
 
-	void					StartInterpolatingCommand( void );
-	void					InterpolateCommand( void );
-	void					FinishInterpolatingCommand( void );
 	CUserCmd *				GetCurrentCommand( void )	{ return m_pCurrentCommand; }
 
-	BasePlayerInterpolationCommandContext	m_DefaultInterpolationCommandContext;
-	BasePlayerInterpolationCommandContext* 	m_pInterpolationCommandContext;
 	
 protected:
 	fogparams_t				m_CurrentFog;
@@ -660,8 +655,6 @@ public:
 	float					m_fLastUpdateServerTime;
 	int						m_nLastUpdateTickBase;
 	int						m_nLastUpdateServerTickCount;
-	bool					m_bTeleportedThisTick;
-	QAngle					m_angTeleportAngle;
 };
 
 EXTERN_RECV_TABLE(DT_BasePlayer);

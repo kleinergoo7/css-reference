@@ -63,7 +63,6 @@
 #include "env_debughistory.h"
 #include "tier1/utlstring.h"
 #include "utlhashtable.h"
-#include "ilagcompensationmanager.h"
 
 #if defined( TF_DLL )
 #include "tf_gamerules.h"
@@ -95,9 +94,52 @@ int g_nInsideDispatchUpdateTransmitState = 0;
 // When this is false, throw an assert in debug when GetAbsAnything is called. Used when hierachy is incomplete/invalid.
 bool CBaseEntity::s_bAbsQueriesValid = true;
 
-uint64 CBaseEntity::m_nGlobalSimulatedTickCount = 0;
 
 ConVar sv_netvisdist( "sv_netvisdist", "10000", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Test networking visibility distance" );
+
+void SendProxy_AnimTime( const SendProp *pProp, const void *pStruct, const void *pVarData, DVariant *pOut, int iElement, int objectID )
+{
+	CBaseEntity *pEntity = (CBaseEntity *)pStruct;
+
+#if defined( _DEBUG )
+	CBaseAnimating *pAnimating = pEntity->GetBaseAnimating();
+	Assert( pAnimating );
+
+	if ( pAnimating )
+	{
+		Assert( !pAnimating->IsUsingClientSideAnimation() );
+	}
+#endif
+	
+	int ticknumber = TIME_TO_TICKS( pEntity->m_flAnimTime );
+	// Tickbase is current tick rounded down to closes 100 ticks
+	int tickbase = gpGlobals->GetNetworkBase( gpGlobals->tickcount, pEntity->entindex() );
+	int addt = 0;
+	// If it's within the last tick interval through the current one, then we can encode it
+	if ( ticknumber >= ( tickbase - 100 ) )
+	{
+		addt = ( ticknumber - tickbase ) & 0xFF;
+	}
+
+	pOut->m_Int = addt;
+}
+
+// This table encodes edict data.
+void SendProxy_SimulationTime( const SendProp *pProp, const void *pStruct, const void *pVarData, DVariant *pOut, int iElement, int objectID )
+{
+	CBaseEntity *pEntity = (CBaseEntity *)pStruct;
+
+	int ticknumber = TIME_TO_TICKS( pEntity->m_flSimulationTime );
+	// tickbase is current tick rounded down to closest 100 ticks
+	int tickbase = gpGlobals->GetNetworkBase( gpGlobals->tickcount, pEntity->entindex() );
+	int addt = 0;
+	if ( ticknumber >= tickbase )
+	{
+		addt = ( ticknumber - tickbase ) & 0xff;
+	}
+
+	pOut->m_Int = addt;
+}
 
 void* SendProxy_ClientSideAnimation( const SendProp *pProp, const void *pStruct, const void *pVarData, CSendProxyRecipients *pRecipients, int objectID )
 {
@@ -117,6 +159,7 @@ BEGIN_SEND_TABLE_NOBASE( CBaseEntity, DT_AnimTimeMustBeFirst )
 	//  proxy on the client that stores off the old values before writing in the new values and
 	//  if it is sent after the new values, then it will only have the new origin and studio model, etc.
 	//  interpolation will be busted
+	SendPropInt	(SENDINFO(m_flAnimTime), 8, SPROP_UNSIGNED|SPROP_CHANGES_OFTEN|SPROP_ENCODED_AGAINST_TICKCOUNT, SendProxy_AnimTime),
 END_SEND_TABLE()
 
 #if !defined( NO_ENTITY_PREDICTION )
@@ -226,6 +269,7 @@ void SendProxy_Angles( const SendProp *pProp, const void *pStruct, const void *p
 // This table encodes the CBaseEntity data.
 IMPLEMENT_SERVERCLASS_ST_NOBASE( CBaseEntity, DT_BaseEntity )
 	SendPropDataTable( "AnimTimeMustBeFirst", 0, &REFERENCE_SEND_TABLE(DT_AnimTimeMustBeFirst), SendProxy_ClientSideAnimation ),
+	SendPropInt			(SENDINFO(m_flSimulationTime),	SIMULATION_TIME_WINDOW_BITS, SPROP_UNSIGNED|SPROP_CHANGES_OFTEN|SPROP_ENCODED_AGAINST_TICKCOUNT, SendProxy_SimulationTime),
 
 #if PREDICTION_ERROR_CHECK_LEVEL > 1 
 	SendPropVector	(SENDINFO(m_vecOrigin), -1,  SPROP_NOSCALE|SPROP_CHANGES_OFTEN, 0.0f, HIGH_DEFAULT, SendProxy_Origin ),
@@ -275,7 +319,6 @@ IMPLEMENT_SERVERCLASS_ST_NOBASE( CBaseEntity, DT_BaseEntity )
 	SendPropFloat		( SENDINFO_VECTORELEM(m_vecVelocity, 1), 32, SPROP_NOSCALE|SPROP_CHANGES_OFTEN ),
 	SendPropFloat		( SENDINFO_VECTORELEM(m_vecVelocity, 2), 32, SPROP_NOSCALE|SPROP_CHANGES_OFTEN ),
 	SendPropVector		( SENDINFO( m_vecBaseVelocity ) ),
-	SendPropInt			( SENDINFO( m_nSimulatedTickCount ) ),
 
 #ifdef TF_DLL
 	SendPropArray3( SENDINFO_ARRAY3(m_nModelIndexOverrides), SendPropInt( SENDINFO_ARRAY(m_nModelIndexOverrides), SP_MODEL_INDEX_BITS, 0 ) ),
@@ -386,7 +429,6 @@ CBaseEntity::CBaseEntity( bool bServerOnly )
 	AddEFlags( EFL_USE_PARTITION_WHEN_NOT_SOLID );
 #endif
 	m_flSimulationTime = gpGlobals->curtime;
-	m_nSimulatedTickCount = 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -1760,7 +1802,10 @@ BEGIN_DATADESC_NO_BASE( CBaseEntity )
 	DEFINE_KEYFIELD( m_flSpeed, FIELD_FLOAT, "speed" ),
 	DEFINE_KEYFIELD( m_nRenderFX, FIELD_CHARACTER, "renderfx" ),
 	DEFINE_KEYFIELD( m_nRenderMode, FIELD_CHARACTER, "rendermode" ),
-//	DEFINE_FIELD( m_flSimulationTime, FIELD_TIME ),
+	// Consider moving to CBaseAnimating?
+	DEFINE_FIELD( m_flPrevAnimTime, FIELD_TIME ),
+	DEFINE_FIELD( m_flAnimTime, FIELD_TIME ),
+	DEFINE_FIELD( m_flSimulationTime, FIELD_TIME ),
 	DEFINE_FIELD( m_nLastThinkTick, FIELD_TICK ),
 
 	DEFINE_KEYFIELD( m_nNextThinkTick, FIELD_TICK, "nextthink" ),
@@ -3386,10 +3431,10 @@ void CBaseEntity::SetMoveType( MoveType_t val, MoveCollide_t moveCollide )
 	CheckHasGamePhysicsSimulation();
 }
 
-void CBaseEntity::Spawn( void ) 
+void CBaseEntity::Spawn( void )
 {
-	lagcompensation->ClearHistoryForEntity( this );
 }
+
 
 
 CBaseEntity* CBaseEntity::Instance( const CBaseHandle &hEnt )
@@ -4047,28 +4092,13 @@ static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &ent
 	// I'm teleporting myself
 	if ( pSourceEntity == pTeleport )
 	{
-		if ( pTeleport->IsPlayer() )
-		{
-			CBasePlayer *pPlayer = (CBasePlayer *)pTeleport;
-			pPlayer->m_bTeleportedThisTick = true;
-		}
-
 		if ( newAngles )
 		{
-            pTeleport->SetLocalAngles(*newAngles);
-
+			pTeleport->SetLocalAngles( *newAngles );
 			if ( pTeleport->IsPlayer() )
 			{
 				CBasePlayer *pPlayer = (CBasePlayer *)pTeleport;
-
-				// TODO_ENHANCED: now the prediction does detects when teleportations failed and snaps the angle if it finds an error.
-				pPlayer->m_angTeleportAngle = *newAngles;
-				NormalizeAngles( pPlayer->m_angTeleportAngle.GetForModify() );
-
-				if ( !pPlayer->m_bPredictTriggers )
-				{
-					pPlayer->SnapEyeAngles( pPlayer->m_angTeleportAngle );
-				}
+				pPlayer->SnapEyeAngles( *newAngles );
 			}
 		}
 
@@ -4080,12 +4110,7 @@ static void TeleportEntity( CBaseEntity *pSourceEntity, TeleportListEntry_t &ent
 
 		if ( newPosition )
 		{
-			// TODO_ENHANCED: Let the client handle this for predictables
-			if ( !( pTeleport->IsPlayer() || pTeleport->GetPredictionPlayer() ) )
-			{
-				pTeleport->IncrementInterpolationFrame();
-			}
-
+			pTeleport->IncrementInterpolationFrame();
 			UTIL_SetOrigin( pTeleport, *newPosition );
 		}
 	}
@@ -5563,8 +5588,6 @@ void CBaseEntity::SetAbsOrigin( const Vector& absOrigin )
 	{
 		m_vecOrigin = vecNewOrigin;
 
-		// TODO_ENHANCED: Physics props needs this.
-		m_nSimulatedTickCount = m_nGlobalSimulatedTickCount;
 	}
 }
 
@@ -5614,8 +5637,6 @@ void CBaseEntity::SetAbsAngles( const QAngle& absAngles )
 	{
 		m_angRotation = angNewRotation;
 
-		// TODO_ENHANCED: Physics props needs this.
-		m_nSimulatedTickCount = m_nGlobalSimulatedTickCount;
 	}
 }
 
@@ -5624,8 +5645,6 @@ void CBaseEntity::SetAbsVelocity( const Vector &vecAbsVelocity )
 	if ( m_vecAbsVelocity == vecAbsVelocity )
 		return;
 
-	// TODO_ENHANCED: Physics props needs this.
-	m_nSimulatedTickCount = m_nGlobalSimulatedTickCount;
 
 	// The abs velocity won't be dirty since we're setting it here
 	// All children are invalid, but we are not
@@ -5720,8 +5739,6 @@ void CBaseEntity::SetLocalOrigin( const Vector& origin )
 		InvalidatePhysicsRecursive( POSITION_CHANGED );
 		m_vecOrigin = origin;
 
-		// TODO_ENHANCED: Physics props needs this.
-		m_nSimulatedTickCount = m_nGlobalSimulatedTickCount;
 	}
 }
 
@@ -5751,8 +5768,6 @@ void CBaseEntity::SetLocalAngles( const QAngle& angles )
 		InvalidatePhysicsRecursive( ANGLES_CHANGED );
 		m_angRotation = angles;
 
-		// TODO_ENHANCED: Physics props needs this.
-		m_nSimulatedTickCount = m_nGlobalSimulatedTickCount;
 	}
 }
 
@@ -5780,8 +5795,6 @@ void CBaseEntity::SetLocalVelocity( const Vector &inVecVelocity )
 		InvalidatePhysicsRecursive( VELOCITY_CHANGED );
 		m_vecVelocity = vecVelocity;
 
-		// TODO_ENHANCED: Physics props needs this.
-		m_nSimulatedTickCount = m_nGlobalSimulatedTickCount;
 	}
 }
 
@@ -7056,18 +7069,17 @@ static void PrintEntityDebugInfo( const CCommand &args )
 	Vector maxs = pEntity->CollisionProp()->OBBMaxs();
 	ConMsg( "OBB Mins: %.2f, %.2f, %.2f\n", mins.x, mins.y, mins.z );
 	ConMsg( "OBB Maxs: %.2f, %.2f, %.2f\n", maxs.x, maxs.y, maxs.z );
-	ConMsg( "Tick: %li\n", pEntity->m_nSimulatedTickCount );
 
 	// Print parent chain
 	CBaseEntity *pParent = pEntity->GetMoveParent();
 	int parentLevel = 0;
 	while ( pParent )
 	{
-		ConMsg( "Parent[%d]: %s (%s) Pos: %.2f, %.2f, %.2f Tick: %li\n",
+		ConMsg( "Parent[%d]: %s (%s) Pos: %.2f, %.2f, %.2f\n",
 				parentLevel,
 				pParent->GetDebugName(),
 				pParent->GetClassname(),
-				pParent->GetAbsOrigin().x, pParent->GetAbsOrigin().y, pParent->GetAbsOrigin().z, pEntity->m_nSimulatedTickCount );
+				pParent->GetAbsOrigin().x, pParent->GetAbsOrigin().y, pParent->GetAbsOrigin().z );
 		pParent = pParent->GetMoveParent();
 		parentLevel++;
 	}

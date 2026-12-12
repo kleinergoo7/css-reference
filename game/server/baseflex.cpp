@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "animation.h"
 #include "baseflex.h"
 #include "filesystem.h"

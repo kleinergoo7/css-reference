@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "const.h"
 #include "baseplayer_shared.h"
 #include "dt_common.h"
@@ -100,14 +101,7 @@ ConVar	spec_freeze_traveltime( "spec_freeze_traveltime", "0.4", FCVAR_CHEAT | FC
 
 ConVar sv_bonus_challenge( "sv_bonus_challenge", "0", FCVAR_REPLICATED, "Set to values other than 0 to select a bonus map challenge type." );
 
-#ifdef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
-static ConVar sv_maxusercmd_buffersize("sv_maxusercmd_buffersize", "1024", FCVAR_REPLICATED | FCVAR_NOTIFY);
-// 8 ticks, around 80ms for 100t, 240ms for 33t.
-static ConVar sv_maxusercmd_inqueue( "sv_maxusercmd_inqueue", "8", FCVAR_REPLICATED | FCVAR_NOTIFY, "Maximum number of client-issued user commands to stay in queue, the greater the value, the more latency you may get but decreasing at the expense of forcing more user commands that didn't exist." );
-static ConVar sv_maxusercmd_debug( "sv_maxusercmd_debug", "0", FCVAR_REPLICATED );
-#else
 static ConVar sv_maxusrcmdprocessticks( "sv_maxusrcmdprocessticks", "24", FCVAR_NOTIFY, "Maximum number of client-issued usrcmd ticks that can be replayed in packet loss conditions, 0 to allow no restrictions" );
-#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -297,7 +291,7 @@ BEGIN_DATADESC( CBasePlayer )
 	DEFINE_FIELD( m_nUpdateRate, FIELD_INTEGER ),
 	DEFINE_FIELD( m_bLagCompensation, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bPredictWeapons, FIELD_BOOLEAN ),
-	DEFINE_FIELD( m_iCurrentInterpolationType, FIELD_INTEGER ),
+	DEFINE_FIELD( m_fLerpTime, FIELD_FLOAT ),
 
 	DEFINE_FIELD( m_vecAdditionalPVSOrigin, FIELD_POSITION_VECTOR ),
 	DEFINE_FIELD( m_vecCameraPVSOrigin, FIELD_POSITION_VECTOR ),
@@ -605,9 +599,8 @@ CBasePlayer::CBasePlayer( )
 
 	m_nUpdateRate = 20;  // cl_updaterate defualt
 	m_bPredictWeapons = true;
-	m_bPredictTriggers = true;
 	m_bLagCompensation = false;
-	m_iCurrentInterpolationType = CInterpolationType::LINEAR;
+	m_fLerpTime = 0.1f; // cl_interp default
 	m_flLaggedMovementValue = 1.0f;
 	m_StuckLast = 0;
 	m_impactEnergyScale = 1.0f;
@@ -649,16 +642,7 @@ CBasePlayer::CBasePlayer( )
 	m_flLastUserCommandTime = 0.f;
 	m_flMovementTimeForUserCmdProcessingRemaining = 0.0f;
 
-	m_pInterpolationCommandContext = &m_DefaultInterpolationCommandContext;
 
-#ifdef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
-	static CommandInfo_t nullcmdseq {};
-	m_pBaseClientCmdInfo = &nullcmdseq;
-	m_CommandQueue.RemoveAll();
-	m_CommandsAskedToRun.RemoveAll();
-	m_CommandsAskedToRun.EnsureCapacity( sv_maxusercmd_buffersize.GetInt() );
-	m_nChokedCmds = 0;
-#endif
 }
 
 CBasePlayer::~CBasePlayer( )
@@ -749,35 +733,37 @@ int CBasePlayer::ShouldTransmit( const CCheckTransmitInfo *pInfo )
 	return BaseClass::ShouldTransmit( pInfo );
 }
 
-bool CBasePlayer::WantsLagCompensationOnEntity( const CBaseEntity *pEntity, const CUserCmd *pCmd, const CBitVec<MAX_EDICTS> *pEntityTransmitBits )
+bool CBasePlayer::WantsLagCompensationOnEntity( const CBasePlayer *pPlayer, const CUserCmd *pCmd, const CBitVec<MAX_EDICTS> *pEntityTransmitBits ) const
 {
 	// Team members shouldn't be adjusted unless friendly fire is on.
-	if ( !friendlyfire.GetInt() && pEntity->GetTeamNumber() == GetTeamNumber() )
+	if ( !friendlyfire.GetInt() && pPlayer->GetTeamNumber() == GetTeamNumber() )
 		return false;
 
-	if ( pEntity->GetOwnerEntity() == this )
-	{
+	// If this entity hasn't been transmitted to us and acked, then don't bother lag compensating it.
+	if ( pEntityTransmitBits && !pEntityTransmitBits->Get( pPlayer->entindex() ) )
 		return false;
-	}
 
-	// NOTE: Do not check for this, it is possible to knife from behind in CS:S
-	// Vector vShootPosition = Weapon_ShootPosition();
-	// const Vector &vHisOrigin = pPlayer->GetAbsOrigin();
+	const Vector &vMyOrigin = GetAbsOrigin();
+	const Vector &vHisOrigin = pPlayer->GetAbsOrigin();
 
-	// // If their origin is not within a 45 degree cone in front of us, no need to lag compensate.
-	// Vector vDiff = vHisOrigin - vShootPosition;
-	// VectorNormalize( vDiff );
+	// get max distance player could have moved within max lag compensation time, 
+	// multiply by 1.5 to to avoid "dead zones"  (sqrt(2) would be the exact value)
+	float maxDistance = 1.5 * pPlayer->MaxSpeed() * sv_maxunlag.GetFloat();
 
-	// QAngle aDiff;
-	// VectorAngles(vDiff, aDiff);
+	// If the player is within this distance, lag compensate them in case they're running past us.
+	if ( vHisOrigin.DistTo( vMyOrigin ) < maxDistance )
+		return true;
 
-	// aDiff = pCmd->viewangles - aDiff;
-	// NormalizeAngles(aDiff);
+	// If their origin is not within a 45 degree cone in front of us, no need to lag compensate.
+	Vector vForward;
+	AngleVectors( pCmd->viewangles, &vForward );
+	
+	Vector vDiff = vHisOrigin - vMyOrigin;
+	VectorNormalize( vDiff );
 
-	// // 90 degree angle, just to be sure;
-	// static constexpr auto flMaxAngle = 90.f;
-	// if ( abs( aDiff.x ) > flMaxAngle && abs( aDiff.y ) > flMaxAngle )
-	// 	return false;
+	float flCosAngle = 0.707107f;	// 45 degree angle
+	if ( vForward.Dot( vDiff ) < flCosAngle )
+		return false;
 
 	return true;
 }
@@ -1049,6 +1035,7 @@ void CBasePlayer::DamageEffect(float flDamage, int fDamageType)
 
 //---------------------------------------------------------
 //---------------------------------------------------------
+
 bool CBasePlayer::ShouldTakeDamageInCommentaryMode( const CTakeDamageInfo &inputInfo )
 {
 	// Only ignore damage when we're listening to a commentary node
@@ -2982,7 +2969,6 @@ void CBasePlayer::AddPointsToTeam( int score, bool bAllowNegativeScore )
 	}
 }
 
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Output : int
@@ -3178,7 +3164,6 @@ void CBasePlayer::AdjustPlayerTimeBase( int simulation_ticks )
 		pi->m_flFinalSimulationTime = TICKS_TO_TIME( m_nTickBase + simulation_ticks + gpGlobals->simTicksThisFrame );
 	}
 }
-#endif
 
 void CBasePlayer::RunNullCommand( void )
 {
@@ -3237,7 +3222,6 @@ void CBasePlayer::PhysicsSimulate( void )
 	
 	m_nSimulationTick = gpGlobals->tickcount;
 
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 	// See how many CUserCmds are queued up for running
 	int simulation_ticks = DetermineSimulationTicks();
 
@@ -3430,107 +3414,6 @@ void CBasePlayer::PhysicsSimulate( void )
 // 			engine->ServerCommand( UTIL_VarArgs( "kickid %d %s\n", GetUserID(), "UserCommand Timeout" ) );
 // 		}
 // 	}
-#else
-
-	// TODO_ENHANCED: for buffering, the client might precreate more commands to get in the usercmd queue, so that it
-	// avoids running a nulled command, the server shouldn't check if more than m_CommandQueue.Count() < some value
-	// because timescale cheaters are a real thing.
-	// We only allow one usercmd per tick this way, and only one, not zero, two or more.
-
-	for ( int i = 0; i < m_CommandsAskedToRun.Count(); i++ )
-	{
-		if ( m_CommandQueue.Count() >= sv_maxusercmd_inqueue.GetInt() )
-		{
-			m_CommandQueue.RemoveAll();
-			m_CommandQueue.Insert( m_CommandsAskedToRun[m_CommandsAskedToRun.Count() - 1] );
-
-			break;
-		}
-		else
-		{
-			m_CommandQueue.Insert( m_CommandsAskedToRun[i] );
-		}
-	}
-
-	m_CommandsAskedToRun.RemoveAll();
-
-	// Store off true server timestamps
-	float savetime		= gpGlobals->curtime;
-	float saveframetime = gpGlobals->frametime;
-
-	m_pBaseClientCmdInfo->m_nNumberOfCmdsInQueue = m_CommandQueue.Count();
-
-	CUserCmd currentCmd;
-
-	if ( !m_CommandQueue.IsEmpty() )
-	{
-		auto cmdcontext = m_CommandQueue.RemoveAtHead();
-		m_pBaseClientCmdInfo->m_nLastCmdSequenceRan = cmdcontext.sequence;
-		currentCmd									= cmdcontext.cmd;
-		m_LastNetworkedCmd							= currentCmd;
-	}
-	else
-	{
-		if ( sv_maxusercmd_debug.GetBool() )
-		{
-			Warning( "CBasePlayer::PhysicsSimulate: no commands on tick %i for player %s, forcing command sequence "
-					 "%i\n",
-					 gpGlobals->tickcount,
-					 GetPlayerName(),
-					 m_pBaseClientCmdInfo->m_nLastCmdSequenceRan );
-		}
-
-		currentCmd = m_LastNetworkedCmd;
-		m_nChokedCmds++;
-	}
-
-	m_flLastUserCommandTime = savetime;
-
-	MoveHelperServer()->SetHost( this );
-
-	// Suppress predicted events, etc.
-	if ( IsPredictingWeapons() )
-	{
-		IPredictionSystem::SuppressHostEvents( this );
-	}
-
-	// Correct tick base if they're not equal, they must be always equal since packets (should be) reliable.
-	// It shouldn't happen often, mostly only once when a player is created.
-	if ( m_nTickBase != gpGlobals->tickcount )
-	{
-		if ( sv_maxusercmd_debug.GetBool() )
-		{
-			Warning( "CBasePlayer::PhysicsSimulate: correcting tickbase from %i to %i for player %s\n",
-					 m_nTickBase,
-					 gpGlobals->tickcount,
-					 GetPlayerName() );
-		}
-
-		m_nTickBase = gpGlobals->tickcount;
-	}
-
-	gpGlobals->curtime = m_nTickBase * gpGlobals->interval_per_tick;
-	gpGlobals->frametime = gpGlobals->interval_per_tick;
-
-	PlayerRunCommand( &currentCmd, MoveHelperServer() );
-
-	// Update our vphysics object.
-	if ( m_pPhysicsController )
-	{
-		VPROF( "CBasePlayer::PhysicsSimulate-UpdateVPhysicsPosition" );
-		int nbticks = CBaseEntity::IsSimulatingOnAlternateTicks() ? 2 : 1;
-		// If simulating at 2 * TICK_INTERVAL, add an extra TICK_INTERVAL to position arrival computation
-		UpdateVPhysicsPosition( m_vNewVPhysicsPosition, m_vNewVPhysicsVelocity, TICK_INTERVAL * nbticks );
-	}
-
-	// Always reset after running commands
-	IPredictionSystem::SuppressHostEvents( NULL );
-
-	MoveHelperServer()->SetHost( NULL );
-
-	gpGlobals->curtime	 = savetime;
-	gpGlobals->frametime = saveframetime;
-#endif
 }
 
 unsigned int CBasePlayer::PhysicsSolidMaskForEntity() const
@@ -3556,9 +3439,8 @@ void CBasePlayer::ForceSimulation()
 // Output : float -- Time in seconds of last movement command
 //-----------------------------------------------------------------------------
 void CBasePlayer::ProcessUsercmds( CUserCmd *cmds, int numcmds, int totalcmds,
-	int dropped_packets, bool paused, int nLastCmdSequence )
+	int dropped_packets, bool paused )
 {
-#ifndef USERCMD_FORCE_SERVER_SIMULATION_AND_IGNORE_DROPPING_PACKETS
 	CCommandContext *ctx = AllocCommandContext();
 	Assert( ctx );
 
@@ -3632,34 +3514,6 @@ void CBasePlayer::ProcessUsercmds( CUserCmd *cmds, int numcmds, int totalcmds,
 
 		m_vecPlayerCmdInfo.AddToTail( pi );
 	}
-#else
-	// Set global pause state for this player
-	m_bGamePaused = paused;
-
-	// if ( paused )
-	// {
-	// 	ForceSimulation();
-	// 	// Just run the commands right away if paused
-	// 	PhysicsSimulate();
-	// }
-	// else
-	{
-		// Be sure that we've ran some commands before adding
-		if ( m_CommandsAskedToRun.Size() < sv_maxusercmd_buffersize.GetInt() )
-		{
-			if ( m_nChokedCmds <= 0 || ( m_CommandQueue.IsEmpty() && m_CommandsAskedToRun.Size() == 0 ) )
-			{
-				m_CommandsAskedToRun.AddToTail( { nLastCmdSequence, cmds[0] } );
-			}
-
-			// Always decrease choked cmds
-			if ( m_nChokedCmds > 0 )
-			{
-				m_nChokedCmds--;
-			}
-		}
-	}
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -3969,7 +3823,6 @@ void CBasePlayer::HandleFuncTrain(void)
 
 void CBasePlayer::PreThink(void)
 {
-	StartInterpolatingCommand();
 
 	if ( g_fGameOver || m_iPlayerLocked )
 		return;         // intermission or finale
@@ -4660,7 +4513,6 @@ void CBasePlayer::ForceOrigin( const Vector &vecOrigin )
 //-----------------------------------------------------------------------------
 void CBasePlayer::PostThink()
 {
-	InterpolateCommand();
 
 	m_vecSmoothedVelocity = m_vecSmoothedVelocity * SMOOTHING_FACTOR + GetAbsVelocity() * ( 1 - SMOOTHING_FACTOR );
 
@@ -4757,7 +4609,6 @@ void CBasePlayer::PostThink()
 		VPROF_SCOPE_END();
 	}
 
-	FinishInterpolatingCommand();
 
 	if ( m_bForceOrigin )
 	{
@@ -8119,8 +7970,6 @@ void CMovementSpeedMod::InputSpeedMod(inputdata_t &data)
 		SendPropInt			( SENDINFO( m_nWaterLevel ), 2, SPROP_UNSIGNED ),
 		SendPropFloat		( SENDINFO( m_flLaggedMovementValue ), 0, SPROP_NOSCALE ),
 		SendPropVector		( SENDINFO( m_vecPreviouslyPredictedOrigin ), 0, SPROP_NOSCALE ),
-		SendPropBool		( SENDINFO( m_bTeleportedThisTick ) ),
-		SendPropQAngles		( SENDINFO( m_angTeleportAngle ), 0, SPROP_NOSCALE )
 END_SEND_TABLE()
 
 

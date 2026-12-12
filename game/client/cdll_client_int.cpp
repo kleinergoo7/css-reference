@@ -83,7 +83,6 @@
 #include "appframework/IAppSystemGroup.h"
 #include "scenefilecache/ISceneFileCache.h"
 #include "tier2/tier2dm.h"
-#include "css_enhanced/c_token_receiver.h"
 #include "tier3/tier3.h"
 #include "ihudlcd.h"
 #include "toolframework_client.h"
@@ -633,7 +632,7 @@ public:
 	virtual void					IN_SetSampleTime( float frametime );
 	// Create movement command
 	virtual void					CreateMove ( int sequence_number, float input_sample_frametime, bool active );
-	virtual void					ExtraMovementSample( int number_of_ticks_this_frame, int current_command, float frametime, bool active );
+	virtual void					ExtraMouseSample( float frametime, bool active );
 	virtual bool					WriteUsercmdDeltaToBuffer( bf_write *buf, int from, int to, bool isnewcommand );	
 	virtual void					EncodeUserCmdToBuffer( bf_write& buf, int slot );
 	virtual void					DecodeUserCmdFromBuffer( bf_read& buf, int slot );
@@ -1135,9 +1134,6 @@ bool CHLClient::ReplayPostInit()
 //-----------------------------------------------------------------------------
 void CHLClient::PostInit()
 {
-	// TODO_ENHANCED: this is for setting clans and auth
-	g_TokenReceiver.Start();
-
 	IGameSystem::PostInitAllSystems();
 
 #ifdef SIXENSE
@@ -1169,8 +1165,6 @@ void CHLClient::PostInit()
 //-----------------------------------------------------------------------------
 void CHLClient::Shutdown( void )
 {
-    g_TokenReceiver.Stop();
-
     if (g_pAchievementsAndStatsInterface)
     {
         g_pAchievementsAndStatsInterface->ReleasePanel();
@@ -1424,7 +1418,7 @@ int CHLClient::IN_KeyEvent( int eventcode, ButtonCode_t keynum, const char *pszC
 	return input->KeyEvent( eventcode, keynum, pszCurrentBinding );
 }
 
-void CHLClient::ExtraMovementSample( int number_of_ticks_this_frame, int current_command, float frametime, bool active )
+void CHLClient::ExtraMouseSample( float frametime, bool active )
 {
 	Assert( C_BaseEntity::IsAbsRecomputationsEnabled() );
 	Assert( C_BaseEntity::IsAbsQueriesValid() );
@@ -1432,7 +1426,7 @@ void CHLClient::ExtraMovementSample( int number_of_ticks_this_frame, int current
 	C_BaseAnimating::AutoAllowBoneAccess boneaccess( true, false ); 
 
 	MDLCACHE_CRITICAL_SECTION();
-	input->ExtraMovementSample( number_of_ticks_this_frame, current_command, frametime, active );
+	input->ExtraMouseSample( frametime, active );
 }
 
 void CHLClient::IN_SetSampleTime( float frametime )

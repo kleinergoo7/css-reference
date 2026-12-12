@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "gamemovement.h"
 #include "in_buttons.h"
 #include <stdarg.h>

@@ -90,7 +90,7 @@ typedef unsigned int			ClientSideAnimationListHandle_t;
 #define		INVALID_CLIENTSIDEANIMATION_LIST_HANDLE	(ClientSideAnimationListHandle_t)~0
 
 
-class C_BaseAnimating : public C_BaseEntity, private IModelLoadCallback, public CGameEventListener
+class C_BaseAnimating : public C_BaseEntity, private IModelLoadCallback
 {
 public:
 	DECLARE_CLASS( C_BaseAnimating, C_BaseEntity );
@@ -119,7 +119,7 @@ public:
 
 	bool UsesPowerOfTwoFrameBufferTexture( void );
 
-	virtual bool	Interpolate( size_t nAmountOfTicks, float flInterpolationAmount );
+	virtual bool	Interpolate( float currentTime );
 	virtual void	Simulate();	
 	virtual void	Release();	
 
@@ -430,7 +430,6 @@ public:
 
 	// This is called to do the actual muzzle flash effect.
 	virtual void ProcessMuzzleFlashEvent();
-	virtual void FireGameEvent( IGameEvent* event );
 	
 	// Update client side animations
 	static void UpdateClientSideAnimations();
@@ -439,6 +438,10 @@ public:
 	void InitModelEffects( void );
 
 	// For prediction
+	// Sometimes the server wants to update the client's cycle to get the two to run in sync (for proper hit detection)
+	virtual void SetServerIntendedCycle( float intended ) { (void)intended; }
+	virtual float GetServerIntendedCycle( void ) { return -1.0f; }
+
 	int								SelectWeightedSequence ( int activity );
 	void							ResetSequenceInfo( void );
 	float							SequenceDuration( void );
@@ -562,6 +565,7 @@ protected:
 	// Animation blending factors
 	float							m_flPoseParameter[MAXSTUDIOPOSEPARAM];
 	CInterpolatedVarArray< float, MAXSTUDIOPOSEPARAM >		m_iv_flPoseParameter;
+	float							m_flOldPoseParameters[MAXSTUDIOPOSEPARAM];
 
 	int								m_nPrevSequence;
 	int								m_nRestoreSequence;
@@ -575,6 +579,7 @@ protected:
 
 	float							m_flEncodedController[MAXSTUDIOBONECTRLS];	
 	CInterpolatedVarArray< float, MAXSTUDIOBONECTRLS >		m_iv_flEncodedController;
+	float							m_flOldEncodedController[MAXSTUDIOBONECTRLS];
 
 	// Clientside animation
 	bool							m_bLastClientSideFrameReset;
@@ -598,9 +603,12 @@ protected:
 protected:
 	float							m_flCycle;
 	CInterpolatedVar< float >		m_iv_flCycle;
+	float							m_flOldCycle;
 	bool							m_bNoModelParticles;
 
 private:
+	float							m_flOldModelScale;
+	int								m_nOldSequence;
 	CBoneMergeCache					*m_pBoneMergeCache;	// This caches the strcmp lookups that it has to do
 														// when merg
 	
@@ -644,12 +652,6 @@ private:
 
 public:
 	bool m_bForceSequenceTransitions;
-	// TODO_ENHANCED: Time animation values should be used only for client side animations
-	float m_flAnimTime;
-	float m_flPrevAnimTime;
-	uint64 m_nAnimatedTickCount;
-	uint64 m_nInterpolatedAnimatedTickCount;
-	CInterpolatedVar< uint64 > m_iv_nAnimatedTickCount;
 
 public:
 	virtual void Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity );

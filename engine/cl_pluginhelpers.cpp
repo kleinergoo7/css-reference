@@ -614,7 +614,7 @@ CPluginUIManager *g_PluginManager = NULL;
 // external interfaces
 //
 //=============================================================================
-ConVar cl_showpluginmessages ( "cl_showpluginmessages", "1", FCVAR_ARCHIVE, "Allow plugins to display messages to you" );
+ConVar cl_showpluginmessages ( "cl_showpluginmessages", "0", FCVAR_ARCHIVE, "Allow plugins to display messages to you" );
 
 void PluginHelpers_Menu( SVC_Menu *msg )
 {

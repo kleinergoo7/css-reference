@@ -4,6 +4,7 @@
 //
 //=============================================================================//
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "hl_gamemovement.h"
 #include "in_buttons.h"
 #include "utlrbtree.h"

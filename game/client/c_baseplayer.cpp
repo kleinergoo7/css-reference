@@ -97,7 +97,7 @@ extern ConVar sensitivity;
 
 static C_BasePlayer *s_pLocalPlayer = NULL;
 
-static ConVar	cl_customsounds ( "cl_customsounds", "1", 0, "Enable customized player sound playback" );
+static ConVar	cl_customsounds ( "cl_customsounds", "0", 0, "Enable customized player sound playback" );
 static ConVar	spec_track		( "spec_track", "0", 0, "Tracks an entity in spec mode" );
 static ConVar	cl_smooth		( "cl_smooth", "1", 0, "Smooth view/eye origin after prediction errors" );
 static ConVar	cl_smoothtime	( 
@@ -245,8 +245,6 @@ END_RECV_TABLE()
 		RecvPropInt			( RECVINFO( m_nWaterLevel ) ),
 		RecvPropFloat		( RECVINFO( m_flLaggedMovementValue )),
 		RecvPropVector		( RECVINFO( m_vecPreviouslyPredictedOrigin ) ),
-		RecvPropQAngles		( RECVINFO( m_angTeleportAngle ) ),
-		RecvPropBool		( RECVINFO( m_bTeleportedThisTick ) )
 END_RECV_TABLE()
 
 	
@@ -394,8 +392,6 @@ BEGIN_PREDICTION_DATA( C_BasePlayer )
 
 	DEFINE_FIELD( m_surfaceFriction, FIELD_FLOAT ),
 
-	DEFINE_PRED_FIELD_TOL( m_angTeleportAngle, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, coordTolerance ),
-	DEFINE_PRED_FIELD( m_bTeleportedThisTick, FIELD_BOOLEAN, FTYPEDESC_INSENDTABLE ),
 END_PREDICTION_DATA()
 
 LINK_ENTITY_TO_CLASS( player, C_BasePlayer );
@@ -403,11 +399,9 @@ LINK_ENTITY_TO_CLASS( player, C_BasePlayer );
 // -------------------------------------------------------------------------------- //
 // Functions.
 // -------------------------------------------------------------------------------- //
-C_BasePlayer::C_BasePlayer() : m_iv_vecViewOffset( "C_BasePlayer::m_iv_vecViewOffset", &m_vecViewOffset, CIVLatchType::SIMULATION )
+C_BasePlayer::C_BasePlayer() : m_iv_vecViewOffset( "C_BasePlayer::m_iv_vecViewOffset" )
 {
-	AddVar( &m_iv_vecViewOffset );
-	AddVar( &m_Local.m_iv_vecPunchAngle );
-	AddVar( &m_Local.m_iv_vecPunchAngleVel );
+	AddVar( &m_vecViewOffset, &m_iv_vecViewOffset, LATCH_SIMULATION_VAR );
 
 #ifdef _DEBUG																
 	m_vecLadderNormal.Init();
@@ -444,7 +438,6 @@ C_BasePlayer::C_BasePlayer() : m_iv_vecViewOffset( "C_BasePlayer::m_iv_vecViewOf
 
 	ListenForGameEvent( "base_player_teleported" );
 
-	m_pInterpolationCommandContext = &m_DefaultInterpolationCommandContext;
 }
 
 //-----------------------------------------------------------------------------
@@ -716,8 +709,6 @@ surfacedata_t* C_BasePlayer::GetGroundSurface()
 
 void C_BasePlayer::FireGameEvent( IGameEvent *event )
 {
-	BaseClass::FireGameEvent( event );
-
 	if ( FStrEq( event->GetName(), "base_player_teleported" ) )
 	{
 		const int index = event->GetInt( "entindex" );
@@ -1991,7 +1982,6 @@ void C_BasePlayer::UpdateClientData( void )
 void C_BasePlayer::PreThink( void )
 {
 #if !defined( NO_ENTITY_PREDICTION )
-	StartInterpolatingCommand();
 
 	ItemPreFrame();
 
@@ -2018,7 +2008,6 @@ void C_BasePlayer::PreThink( void )
 void C_BasePlayer::PostThink( void )
 {
 #if !defined( NO_ENTITY_PREDICTION )
-	InterpolateCommand();
 
 	MDLCACHE_CRITICAL_SECTION();
 
@@ -2054,7 +2043,6 @@ void C_BasePlayer::PostThink( void )
 		StudioFrameAdvance();
 	}
 
-	FinishInterpolatingCommand();
 
 	// Even if dead simulate entities
 	SimulatePlayerSimulatedEntities();
@@ -2420,7 +2408,7 @@ float C_BasePlayer::GetFOV( void )
 			{
 				// m_flFOVTime was set to a predicted time in the future, because the FOV change was predicted.
 				deltaTime = (float)( GetFinalPredictedTime() - m_flFOVTime );
-				deltaTime += ( gpGlobals->interpolation_amount_frac * TICK_INTERVAL );
+				deltaTime += ( gpGlobals->interpolation_amount * TICK_INTERVAL );
 				deltaTime /= m_Local.m_flFOVRate;
 			}
 #endif
@@ -2557,7 +2545,7 @@ void C_BasePlayer::ForceSetupBonesAtTimeFakeInterpolation( matrix3x4_t *pBonesOu
 	// blow the cached prev bones
 	InvalidateBoneCache();
 	// reset root position to flTime
-	Interpolate( GetClientInterpolationAmountInTicks() + TIME_TO_TICKS(curtimeOffset), gpGlobals->interpolation_amount_frac );
+	Interpolate( gpGlobals->curtime + curtimeOffset );
 
 	// force cycle back by boneDt
 	m_flCycle = fmod( 10 + cycle + m_flPlaybackRate * curtimeOffset, 1.0f );

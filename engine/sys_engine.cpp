@@ -63,8 +63,8 @@ ConVar engine_no_focus_sleep( "engine_no_focus_sleep", "50", FCVAR_ARCHIVE );
 // sleep time when not focus
 #define NOT_FOCUS_SLEEP	50				
 
-#define DEFAULT_FPS_MAX	0
-#define DEFAULT_FPS_MAX_S "0"
+#define DEFAULT_FPS_MAX	400
+#define DEFAULT_FPS_MAX_S "400"
 static int s_nDesiredFPSMax = DEFAULT_FPS_MAX;
 static bool s_bFPSMaxDrivenByPowerSavings = false;
 
@@ -243,11 +243,10 @@ bool CEngine::Load( bool bDedicated, const char *rootdir )
 //-----------------------------------------------------------------------------
 bool CEngine::FilterTime( float dt )
 {
-	static ConVar fps_ignore_filter_time( "fps_ignore_filter_time", "1" );
 	float fps = (float)fps_max.GetInt();
 
 	// Render as soon as possible
-	if ( fps_ignore_filter_time.GetBool() || ( !sv.IsDedicated() && fps <= 0.0f ) )
+	if ( !sv.IsDedicated() && fps <= 0.0f )
 	{
 		m_flMinFrameTime = 0.0f;
 		return true;

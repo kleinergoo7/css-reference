@@ -430,7 +430,7 @@ void CCSPlayerAnimState::DoAnimationEvent( PlayerAnimEvent_t event, int nData )
 			}
 		}
 
-// #ifdef CLIENT_DLL
+#ifdef CLIENT_DLL
 		if ( m_bFiring && !m_bReloading )
 		{
 			if ( m_pPlayer )
@@ -438,7 +438,7 @@ void CCSPlayerAnimState::DoAnimationEvent( PlayerAnimEvent_t event, int nData )
 				m_pPlayer->ProcessMuzzleFlashEvent();
 			}
 		}
-// #endif
+#endif
 		break;
 
 	case PLAYERANIMEVENT_JUMP:
@@ -613,48 +613,40 @@ int CCSPlayerAnimState::CalcReloadLayerSequence( PlayerAnimEvent_t event )
 	return -1;
 }
 
-void CCSPlayerAnimState::UpdateLayerSequenceGeneric( CStudioHdr* pStudioHdr,
-													 int iLayer,
-													 bool& bEnabled,
-													 float& flCurCycle,
-													 int& iSequence,
-													 bool bWaitAtEnd )
+	void CCSPlayerAnimState::UpdateLayerSequenceGeneric( CStudioHdr *pStudioHdr, int iLayer, bool &bEnabled, float &flCurCycle, int &iSequence, bool bWaitAtEnd )
 {
 	if ( !bEnabled || iSequence < 0 )
-	{
 		return;
-	}
 
-	// Increment the fire sequence's cycle.
-	flCurCycle += m_pOuter->GetSequenceCycleRate( pStudioHdr, iSequence ) * gpGlobals->frametime;
-
-	if ( flCurCycle > 1 )
-	{
-		if ( bWaitAtEnd )
+		// Increment the fire sequence's cycle.
+		flCurCycle += m_pOuter->GetSequenceCycleRate( pStudioHdr, iSequence ) * gpGlobals->frametime;
+		if ( flCurCycle > 1 )
 		{
-			flCurCycle = 1;
+			if ( bWaitAtEnd )
+			{
+				flCurCycle = 1;
+			}
+			else
+			{
+				// Not firing anymore.
+				bEnabled = false;
+				iSequence = 0;
+				return;
+			}
 		}
-		else
-		{
-			// Not firing anymore.
-			bEnabled  = false;
-			iSequence = 0;
-
-			CAnimationLayer* pLayer = m_pOuter->GetAnimOverlay( iLayer );
-			pLayer->m_fFlags		= 0;
-			return;
-		}
-	}
 
 	// Now dump the state into its animation layer.
-	CAnimationLayer* pLayer = m_pOuter->GetAnimOverlay( iLayer );
+	CAnimationLayer *pLayer = m_pOuter->GetAnimOverlay( iLayer );
 
-	pLayer->m_flCycle		  = flCurCycle;
-	pLayer->m_nSequence		  = iSequence;
-	pLayer->m_flPlaybackRate  = 1.0f;
-	pLayer->m_flWeight		  = 1.0f;
-	pLayer->m_nOrder		  = iLayer;
-	pLayer->m_fFlags		 |= ANIM_LAYER_ACTIVE;
+	pLayer->m_flCycle = flCurCycle;
+	pLayer->m_nSequence = iSequence;
+
+	pLayer->m_flPlaybackRate = 1.0f;
+	pLayer->m_flWeight = 1.0f;
+	pLayer->m_nOrder = iLayer;
+#ifndef CLIENT_DLL
+	pLayer->m_fFlags |= ANIM_LAYER_ACTIVE; 
+#endif
 }
 
 bool CCSPlayerAnimState::IsOuterGrenadePrimed()
@@ -1044,9 +1036,9 @@ void CCSPlayerAnimState::ClearAnimationLayers()
 	{
 		// Client obeys Order of CBaseAnimatingOverlay::MAX_OVERLAYS (15), but server trusts only the ANIM_LAYER_ACTIVE flag.
 		m_pOuter->GetAnimOverlay( i )->SetOrder( CBaseAnimatingOverlay::MAX_OVERLAYS );
-// #ifndef CLIENT_DLL
+#ifndef CLIENT_DLL
 		m_pOuter->GetAnimOverlay( i )->m_fFlags = 0;
-// #endif
+#endif
 	}
 }
 

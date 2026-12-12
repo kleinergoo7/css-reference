@@ -2569,11 +2569,6 @@ void CDemoSmootherPanel::ParseSmoothingInfo( CDemoFile &demoFile, CSmoothingCont
 					demoFile.ReadUserCmd( NULL, dummy );
 				}
 				break;
-			case dem_usercmd_edictindex:
-				{
-					demoFile.ReadUserCmdWithEdictIndex( NULL, dummy );
-				}
-				break;
 			default:
 				{
 					swallowmessages = false;

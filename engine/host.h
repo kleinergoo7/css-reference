@@ -83,7 +83,7 @@ void Host_Error (PRINTF_FORMAT_STRING const char *error, ...) FMTFUNCTION( 1, 2 
 void Host_EndGame (bool bShowMainMenu, PRINTF_FORMAT_STRING const char *message, ...) FMTFUNCTION( 2, 3 );
 
 // user message
-#define MAX_USER_MSG_DATA 16383
+#define MAX_USER_MSG_DATA 255
 
 // build info
 // day counter from Sep 30 2003
@@ -148,7 +148,7 @@ extern int	host_frameticks;
 extern int	host_currentframetick;
 
 // PERFORMANCE INFO
-#define MAX_FPS         100000.0    // Upper limit for maxfps.
+#define MAX_FPS         1000.0        // Upper limit for maxfps.
 
 #define TIME_TO_TICKS( dt )		( (int)( 0.5f + (float)(dt) / host_state.interval_per_tick ) )
 #define TICKS_TO_TIME( dt )		( host_state.interval_per_tick * (float)(dt) )

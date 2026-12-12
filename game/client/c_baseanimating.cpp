@@ -96,6 +96,11 @@ void VCollideWireframe_ChangeCallback( IConVar *pConVar, char const *pOldString,
 
 ConVar vcollide_wireframe( "vcollide_wireframe", "0", FCVAR_CHEAT, "Render physics collision models in wireframe", VCollideWireframe_ChangeCallback );
 
+bool C_AnimationLayer::IsActive( void )
+{
+	return (m_nOrder != C_BaseAnimatingOverlay::MAX_OVERLAYS);
+}
+
 //-----------------------------------------------------------------------------
 // Relative lighting entity
 //-----------------------------------------------------------------------------
@@ -183,7 +188,6 @@ IMPLEMENT_CLIENTCLASS_DT(C_BaseAnimating, DT_BaseAnimating, CBaseAnimating)
 	RecvPropFloat( RECVINFO( m_fadeMaxDist ) ), 
 	RecvPropFloat( RECVINFO( m_flFadeScale ) ),
 	RecvPropBool( RECVINFO(m_bUseIks) ),
-	RecvPropInt( RECVINFO( m_nAnimatedTickCount ) )
 
 END_RECV_TABLE()
 
@@ -647,16 +651,14 @@ class C_BaseAnimatingGameSystem : public CAutoGameSystem
 //-----------------------------------------------------------------------------
 // Purpose: convert axis rotations to a quaternion
 //-----------------------------------------------------------------------------
-C_BaseAnimating::C_BaseAnimating()
- : m_iv_flCycle( "C_BaseAnimating::m_iv_flCycle", &m_flCycle, CIVLatchType::ANIMATION ),
-   m_iv_flPoseParameter( "C_BaseAnimating::m_iv_flPoseParameter", m_flPoseParameter, CIVLatchType::ANIMATION ),
-   m_iv_flEncodedController( "C_BaseAnimating::m_iv_flEncodedController", m_flEncodedController, CIVLatchType::ANIMATION ),
-   m_iv_Sequence( "C_BaseAnimating::m_iv_Sequence", &m_nSequence, CIVLatchType::ANIMATION ),
-   m_iv_nAnimatedTickCount( "C_BaseAnimating::m_iv_nAnimatedTickCount", &m_nInterpolatedAnimatedTickCount, CIVLatchType::ANIMATION )
+C_BaseAnimating::C_BaseAnimating() :
+	m_iv_flCycle( "C_BaseAnimating::m_iv_flCycle" ),
+	m_iv_flPoseParameter( "C_BaseAnimating::m_iv_flPoseParameter" ),
+	m_iv_flEncodedController("C_BaseAnimating::m_iv_flEncodedController")
 {
 	m_vecForce.Init();
 	m_nForceBone = -1;
-
+	
 	m_ClientSideAnimationListHandle = INVALID_CLIENTSIDEANIMATION_LIST_HANDLE;
 
 	m_nPrevSequence = -1;
@@ -670,12 +672,9 @@ C_BaseAnimating::C_BaseAnimating()
 	for ( i = 0; i < ARRAYSIZE( m_flEncodedController ); i++ )
 	{
 		m_flEncodedController[ i ] = 0.0f;
-    }
-
-	for ( i = 0; i < ARRAYSIZE( m_flPoseParameter ); i++ )
-	{
-		m_flPoseParameter[ i ] = 0.0f;
 	}
+
+	AddBaseAnimatingInterpolatedVars();
 
 	m_iMostRecentModelBoneCounter = 0xFFFFFFFF;
 	m_iMostRecentBoneSetupRequest = g_iPreviousBoneCounter - 1;
@@ -717,6 +716,7 @@ C_BaseAnimating::C_BaseAnimating()
 	m_bReceivedSequence = false;
 
 	m_boneIndexAttached = -1;
+	m_flOldModelScale = 0.0f;
 
 	m_pAttachedTo = NULL;
 
@@ -726,16 +726,7 @@ C_BaseAnimating::C_BaseAnimating()
 
 	Q_memset(&m_mouth, 0, sizeof(m_mouth));
 	m_flCycle = 0;
-	m_flAnimTime = gpGlobals->curtime;
-    m_flPrevAnimTime = gpGlobals->curtime;
-
-	AddBaseAnimatingInterpolatedVars();
-
-	m_bForceSequenceTransitions = false;
-	m_nAnimatedTickCount = 0;
-	m_iv_nAnimatedTickCount.GetLastKnownValue() = 0;
-
-	ListenForGameEvent( "muzzle_flash" );
+	m_flOldCycle = 0;
 }
 
 //-----------------------------------------------------------------------------
@@ -865,25 +856,20 @@ void C_BaseAnimating::UpdateRelevantInterpolatedVars()
 
 void C_BaseAnimating::AddBaseAnimatingInterpolatedVars()
 {
-	if ( !m_bClientSideAnimation )
-	{
-		AddVar( &m_iv_flCycle );
-		AddVar( &m_iv_Sequence );
-		AddVar( &m_iv_nAnimatedTickCount );
-	}
+	AddVar( m_flEncodedController, &m_iv_flEncodedController, LATCH_ANIMATION_VAR, true );
+	AddVar( m_flPoseParameter, &m_iv_flPoseParameter, LATCH_ANIMATION_VAR, true );
+	
+	int flags = LATCH_ANIMATION_VAR;
+	if ( m_bClientSideAnimation )
+		flags |= EXCLUDE_AUTO_INTERPOLATE;
+		
+	AddVar( &m_flCycle, &m_iv_flCycle, flags, true );
 }
 
 void C_BaseAnimating::RemoveBaseAnimatingInterpolatedVars()
 {
-	for ( size_t i = 0; i < MAX_ENCODED_CONTROLLERS; i++ )
-	{
-		RemoveVar( &m_iv_flEncodedController[i] );
-	}
-
-	for ( size_t i = 0; i < MAX_POSE_PARAMETERS; i++ )
-	{
-		RemoveVar( &m_iv_flPoseParameter[i] );
-	}
+	RemoveVar( m_flEncodedController, false );
+	RemoveVar( m_flPoseParameter, false );
 
 #ifdef HL2MP
 	// HACK:  Don't want to remove interpolation for predictables in hl2dm, though
@@ -893,8 +879,7 @@ void C_BaseAnimating::RemoveBaseAnimatingInterpolatedVars()
 	if ( !GetPredictable() )
 #endif
 	{
-		RemoveVar( &m_iv_flCycle );
-		RemoveVar( &m_iv_Sequence );
+		RemoveVar( &m_flCycle, false );
 	}
 }
 
@@ -1138,32 +1123,30 @@ CStudioHdr *C_BaseAnimating::OnNewModel()
 
 	Assert( hdr->GetNumPoseParameters() <= ARRAYSIZE( m_flPoseParameter ) );
 
-	int poseParamCount = MIN( hdr->GetNumPoseParameters(), ARRAYSIZE( m_flPoseParameter ) );
-
+	m_iv_flPoseParameter.SetMaxCount( hdr->GetNumPoseParameters() );
+	
 	int i;
-	for ( i = 0; i < poseParamCount; i++ )
+	for ( i = 0; i < hdr->GetNumPoseParameters() ; i++ )
 	{
-		const mstudioposeparamdesc_t& Pose = hdr->pPoseParameter( i );
-		m_iv_flPoseParameter[i].SetLooping( Pose.loop != 0.0f );
-		AddVar( &m_iv_flPoseParameter[i] );
+		const mstudioposeparamdesc_t &Pose = hdr->pPoseParameter( i );
+		m_iv_flPoseParameter.SetLooping( Pose.loop != 0.0f, i );
 		// Note:  We can't do this since if we get a DATA_UPDATE_CREATED (i.e., new entity) with both a new model and some valid pose parameters this will slam the 
 		//  pose parameters to zero and if the model goes dormant the pose parameter field will never be set to the true value.  We shouldn't have to zero these out
 		//  as they are under the control of the server and should be properly set
 		if ( !IsServerEntity() )
 		{
 			SetPoseParameter( hdr, i, 0.0 );
-        }
+		}
 	}
 
-	Assert( hdr->numbonecontrollers() <= ARRAYSIZE( m_flEncodedController ) );
-
 	int boneControllerCount = MIN( hdr->numbonecontrollers(), ARRAYSIZE( m_flEncodedController ) );
+
+	m_iv_flEncodedController.SetMaxCount( boneControllerCount );
 
 	for ( i = 0; i < boneControllerCount ; i++ )
 	{
 		bool loop = (hdr->pBonecontroller( i )->type & (STUDIO_XR | STUDIO_YR | STUDIO_ZR)) != 0;
-		m_iv_flEncodedController[i].SetLooping( loop );
-		AddVar( &m_iv_flEncodedController[i] );
+		m_iv_flEncodedController.SetLooping( loop, i );
 		SetBoneController( i, 0.0 );
 	}
 
@@ -1182,26 +1165,24 @@ CStudioHdr *C_BaseAnimating::OnNewModel()
 		AddEFlags( EFL_USE_PARTITION_WHEN_NOT_SOLID );
 	}
 
-	if ( m_bClientSideAnimation )
+
+	// Most entities clear out their sequences when they change models on the server, but 
+	// not all entities network down their m_nSequence (like multiplayer game player entities), 
+	// so we may need to clear it out here. Force a SetSequence call no matter what, though.
+	int forceSequence = ShouldResetSequenceOnNewModel() ? 0 : m_nSequence;
+
+	if ( GetSequence() >= hdr->GetNumSeq() )
 	{
-		// Most entities clear out their sequences when they change models on the server, but 
-		// not all entities network down their m_nSequence (like multiplayer game player entities), 
-		// so we may need to clear it out here. Force a SetSequence call no matter what, though.
-		int forceSequence = ShouldResetSequenceOnNewModel() ? 0 : m_nSequence;
+		forceSequence = 0;
+	}
 
-		if ( GetSequence() >= hdr->GetNumSeq() )
-		{
-			forceSequence = 0;
-		}
+	m_nSequence = -1;
+	SetSequence( forceSequence );
 
-		m_nSequence = -1;
-		SetSequence( forceSequence );
-
-		if ( m_bResetSequenceInfoOnLoad )
-		{
-			m_bResetSequenceInfoOnLoad = false;
-			ResetSequenceInfo();
-		}
+	if ( m_bResetSequenceInfoOnLoad )
+	{
+		m_bResetSequenceInfoOnLoad = false;
+		ResetSequenceInfo();
 	}
 
 	UpdateRelevantInterpolatedVars();
@@ -3405,19 +3386,6 @@ void C_BaseAnimating::ProcessMuzzleFlashEvent()
 	}
 }
 
-void C_BaseAnimating::FireGameEvent( IGameEvent* event )
-{
-	if ( FStrEq( event->GetName(), "muzzle_flash" ) )
-	{
-		const int index = event->GetInt( "entindex" );
-
-		if ( index == entindex() )
-		{
-			ProcessMuzzleFlashEvent();
-		}
-	}
-}
-
 //-----------------------------------------------------------------------------
 // Internal routine to process animation events for studiomodels
 //-----------------------------------------------------------------------------
@@ -4305,7 +4273,7 @@ void C_BaseAnimating::ResetLatched( void )
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
 
-bool C_BaseAnimating::Interpolate( size_t nAmountOfTicks, float flInterpolationAmountFrac )
+bool C_BaseAnimating::Interpolate( float flCurrentTime )
 {
 	// ragdolls don't need interpolation
 	if ( m_pRagdoll )
@@ -4317,25 +4285,20 @@ bool C_BaseAnimating::Interpolate( size_t nAmountOfTicks, float flInterpolationA
 	QAngle oldAngles;
 	Vector oldVel;
 	float flOldCycle = GetCycle();
-    int nChangeFlags = 0;
+	int nChangeFlags = 0;
 
 	if ( !m_bClientSideAnimation )
-	{
-		// TODO_ENHANCED: this should be okay and lag compensated now.
 		m_iv_flCycle.SetLooping( IsSequenceLooping( GetSequence() ) );
-	}
-	// else
-	{
-	}
 
 	int bNoMoreChanges;
-	int retVal = BaseInterpolatePart1( nAmountOfTicks, flInterpolationAmountFrac, oldOrigin, oldAngles, oldVel, bNoMoreChanges );
+	int retVal = BaseInterpolatePart1( flCurrentTime, oldOrigin, oldAngles, oldVel, bNoMoreChanges );
 	if ( retVal == INTERPOLATE_STOP )
 	{
 		if ( bNoMoreChanges )
 			RemoveFromInterpolationList();
 		return true;
 	}
+
 
 	// Did cycle change?
 	if( GetCycle() != flOldCycle )
@@ -4525,12 +4488,11 @@ void C_BaseAnimating::NotifyShouldTransmit( ShouldTransmitState_t state )
 //-----------------------------------------------------------------------------
 void C_BaseAnimating::PostDataUpdate( DataUpdateType_t updateType )
 {
-	m_nInterpolatedAnimatedTickCount = m_nAnimatedTickCount;
-
 	BaseClass::PostDataUpdate( updateType );
 
 	if ( m_bClientSideAnimation )
 	{
+		SetCycle( m_flOldCycle );
 		AddToClientSideAnimationList();
 	}
 	else
@@ -4538,51 +4500,57 @@ void C_BaseAnimating::PostDataUpdate( DataUpdateType_t updateType )
 		RemoveFromClientSideAnimationList();
 	}
 
-	// tick count changed ?
-	bool animTickCountChanged = m_nAnimatedTickCount != m_iv_nAnimatedTickCount.GetLastKnownValue();
+	bool bBoneControllersChanged = false;
 
-	// If client side animation always force animation changes
-	if ( animTickCountChanged || m_bClientSideAnimation )
+	int i;
+	for ( i=0;i<MAXSTUDIOBONECTRLS && !bBoneControllersChanged;i++ )
+	{
+		if ( m_flOldEncodedController[i] != m_flEncodedController[i] )
+		{
+			bBoneControllersChanged = true;
+		}
+	}
+
+	bool bPoseParametersChanged = false;
+
+	for ( i=0;i<MAXSTUDIOPOSEPARAM && !bPoseParametersChanged;i++ )
+	{
+		if ( m_flOldPoseParameters[i] != m_flPoseParameter[i] )
+		{
+			bPoseParametersChanged = true;
+		}
+	}
+
+	// Cycle change? Then re-render
+	bool bAnimationChanged = m_flOldCycle != GetCycle() || bBoneControllersChanged || bPoseParametersChanged;
+	bool bSequenceChanged = m_nOldSequence != GetSequence();
+	bool bScaleChanged = ( m_flOldModelScale != GetModelScale() );
+	if ( bAnimationChanged || bSequenceChanged || bScaleChanged )
 	{
 		InvalidatePhysicsRecursive( ANIMATION_CHANGED );
 	}
 
-	if ( m_bClientSideAnimation )
+	if ( bAnimationChanged || bSequenceChanged )
 	{
-		ClientSideAnimationChanged();
-	}
-
-	if ( !GetPredictable() && !IsClientCreated() && !m_bClientSideAnimation )
-	{
-		if ( m_iv_nAnimatedTickCount.GetLastKnownValue() > m_nAnimatedTickCount && m_nAnimatedTickCount != 0 )
+		if ( m_bClientSideAnimation )
 		{
-			// TODO_ENHANCED: this is just being paranoid right now.
-			Error( "Animation entity %i has rolled back which is probably a bug with SendSnapshot sending out of "
-				   "order old(%lld) != new(%lld)",
-				   m_iv_nAnimatedTickCount.GetLastKnownValue(),
-				   m_nAnimatedTickCount );
-		}
-
-		if ( animTickCountChanged )
-		{
-			OnLatchInterpolatedVariables( CIVLatchType::ANIMATION );
+			ClientSideAnimationChanged();
 		}
 	}
 
-	// TODO_ENHANCED: breaks lag comp.
-	// // reset prev cycle if new sequence
-	// if (m_nNewSequenceParity != m_nPrevNewSequenceParity)
-	// {
-	// 	// It's important not to call Reset() on a static prop, because if we call
-	// 	// Reset(), then the entity will stay in the interpolated entities list
-	// 	// forever, wasting CPU.
-	// 	MDLCACHE_CRITICAL_SECTION();
-	// 	CStudioHdr *hdr = GetModelPtr();
-	// 	if ( hdr && !( hdr->flags() & STUDIOHDR_FLAGS_STATIC_PROP ) )
-	// 	{
-	// 		m_iv_flCycle.Reset();
-	// 	}
-	// }
+	// reset prev cycle if new sequence
+	if (m_nNewSequenceParity != m_nPrevNewSequenceParity)
+	{
+		// It's important not to call Reset() on a static prop, because if we call
+		// Reset(), then the entity will stay in the interpolated entities list
+		// forever, wasting CPU.
+		MDLCACHE_CRITICAL_SECTION();
+		CStudioHdr *hdr = GetModelPtr();
+		if ( hdr && !( hdr->flags() & STUDIOHDR_FLAGS_STATIC_PROP ) )
+		{
+			m_iv_flCycle.Reset();
+		}
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -4602,7 +4570,7 @@ void C_BaseAnimating::ForceSetupBonesAtTime( matrix3x4_t *pBonesOut, float flTim
 	InvalidateBoneCache();
 
 	// TODO_ENHANCED: this indeed ignores flTime.
-	Interpolate( GetClientInterpolationAmountInTicks(), gpGlobals->interpolation_amount_frac );
+	Interpolate( flTime );
 
 	// Setup bone state at the given time
 	SetupBones( pBonesOut, MAXSTUDIOBONES, BONE_USED_BY_ANYTHING, flTime );
@@ -4950,7 +4918,7 @@ void C_BaseAnimating::UpdateClientSideAnimation()
 		if ( GetSequence() != -1 )
 		{
 			// latch old values
-			OnLatchInterpolatedVariables( CIVLatchType::ANIMATION );
+			OnLatchInterpolatedVariables( LATCH_ANIMATION_VAR );
 			// move frame forward
 			FrameAdvance( 0.0f ); // 0 means to use the time we last advanced instead of a constant
 		}
@@ -5073,17 +5041,7 @@ float C_BaseAnimating::GetAnimTimeInterval( void ) const
 {
 #define MAX_ANIMTIME_INTERVAL 0.2f
 
-	float flInterval;
-	if (m_flAnimTime < gpGlobals->curtime)
-	{
-		// estimate what it'll be this frame
-		flInterval = clamp( gpGlobals->curtime - m_flAnimTime, 0.f, MAX_ANIMTIME_INTERVAL );
-	}
-	else
-	{
-		// report actual
-		flInterval = clamp( m_flAnimTime - m_flPrevAnimTime, 0.f, MAX_ANIMTIME_INTERVAL );
-	}
+	float flInterval = MIN( gpGlobals->curtime - m_flAnimTime, MAX_ANIMTIME_INTERVAL );
 	return flInterval;
 }
 
@@ -5292,7 +5250,7 @@ void C_BaseAnimating::GetBlendedLinearVelocity( Vector *pVec )
 float C_BaseAnimating::FrameAdvance( float flInterval )
 {
 	CStudioHdr *hdr = GetModelPtr();
-	if ( !hdr || !hdr->SequencesAvailable() )
+	if ( !hdr )
 		return 0.0f;
 
 #ifdef DEBUG
@@ -5301,40 +5259,77 @@ float C_BaseAnimating::FrameAdvance( float flInterval )
 	bool bWatch = false; // Q_strstr( hdr->name, "medkit_large" ) ? true : false;
 #endif
 
-	UpdateModelScale();
-
-	if ( !m_flPrevAnimTime )
-	{
-		m_flPrevAnimTime = m_flAnimTime;
-	}
+	float curtime = gpGlobals->curtime;
 
 	if (flInterval == 0.0f)
 	{
-		flInterval = GetAnimTimeInterval();
+		flInterval = ( curtime - m_flAnimTime );
 		if (flInterval <= 0.001f)
 		{
 			return 0.0f;
 		}
 	}
 
-	// Set current
-	m_flAnimTime = gpGlobals->curtime;
+	if ( !m_flAnimTime )
+	{
+		flInterval = 0.0f;
+	}
 
-	// Latch prev
-	m_flPrevAnimTime = m_flAnimTime - flInterval;
+	float cyclerate = GetSequenceCycleRate( hdr, GetSequence() );
+	float addcycle = flInterval * cyclerate * m_flPlaybackRate;
 
-	float flCycleRate = GetSequenceCycleRate( hdr, GetSequence() );
-    float flAddCycle  = flInterval * flCycleRate * m_flPlaybackRate;
+	if( GetServerIntendedCycle() != -1.0f )
+	{
+		// The server would like us to ease in a correction so that we will animate the same on the client and server.
+		// So we will actually advance the average of what we would have done and what the server wants.
+		float serverCycle = GetServerIntendedCycle();
+		float serverAdvance = serverCycle - GetCycle();
+		bool adjustOkay = serverAdvance > 0.0f;// only want to go forward. backing up looks really jarring, even when slight
+		if( serverAdvance < -0.8f )
+		{
+			// Oh wait, it was just a wraparound from .9 to .1.
+			serverAdvance += 1;
+			adjustOkay = true;
+		}
 
-	float flNewCycle = GetCycle() + flAddCycle;
+		if( adjustOkay )
+		{
+			float originalAdvance = addcycle;
+			addcycle = (serverAdvance + addcycle) / 2;
+
+			const float MAX_CYCLE_ADJUSTMENT = 0.1f;
+			addcycle = MIN( MAX_CYCLE_ADJUSTMENT, addcycle );// Don't do too big of a jump; it's too jarring as well.
+
+			DevMsg( 2, "(%d): Cycle latch used to correct %.2f in to %.2f instead of %.2f.\n",
+				entindex(), GetCycle(), GetCycle() + addcycle, GetCycle() + originalAdvance );
+		}
+
+		SetServerIntendedCycle(-1.0f); // Only use a correction once, it isn't valid any time but right now.
+	}
+
+	float flNewCycle = GetCycle() + addcycle;
+	m_flAnimTime = curtime;
 
 	if ( bWatch )
 	{
 		Msg("%i CLIENT Time: %6.3f : (Interval %f) : cycle %f rate %f add %f\n", 
-			gpGlobals->tickcount, gpGlobals->curtime, flInterval, flNewCycle, flCycleRate, flAddCycle );
+			gpGlobals->tickcount, gpGlobals->curtime, flInterval, flNewCycle, cyclerate, addcycle );
 	}
 
-	StudioFrameAdvanceInternal( hdr,  flAddCycle );
+	if ( (flNewCycle < 0.0f) || (flNewCycle >= 1.0f) ) 
+	{
+		if ( IsSequenceLooping( hdr, GetSequence() ) )
+		{
+			flNewCycle -= (int)(flNewCycle);
+		}
+		else
+		{
+			flNewCycle = (flNewCycle < 0.0f) ? 0.0f : 1.0f;
+		}
+		m_bSequenceFinished = true;
+	}
+
+	SetCycle( flNewCycle );
 
 	return flInterval;
 }

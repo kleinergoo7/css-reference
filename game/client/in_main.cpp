@@ -9,6 +9,7 @@
 
 
 #include "cbase.h"
+#include "tier0/vprof.h"
 #include "baseentity_shared.h"
 #include "c_baseanimating.h"
 #include "bone_setup.h"
@@ -1014,176 +1015,167 @@ if active == 1 then we are 1) not playing back demos ( where our commands are ig
 ================
 */
 
-void CInput::ExtraMovementSample( int number_of_ticks_this_frame, int current_command, float frametime, bool active )
+void CInput::ExtraMouseSample( float frametime, bool active )
 {
-	VPROF( "CInput::ExtraMovementSample" );
-
 	CUserCmd dummy;
-	CUserCmd* cmd;
+	CUserCmd *cmd = &dummy;
 
-	auto UpdateMovements = [&]()
+	cmd->Reset();
+
+
+	QAngle viewangles;
+	engine->GetViewAngles( viewangles );
+	QAngle originalViewangles = viewangles;
+
+	if ( active )
 	{
-		cmd->Reset();
+		// Determine view angles
+		AdjustAngles ( frametime );
 
-		QAngle viewangles;
-		engine->GetViewAngles( viewangles );
-		QAngle originalViewangles = viewangles;
+		// Determine sideways movement
+		ComputeSideMove( cmd );
 
-		if ( active )
-		{
-			// Determine view angles
-			AdjustAngles ( frametime );
+		// Determine vertical movement
+		ComputeUpwardMove( cmd );
 
-			// Determine sideways movement
-			ComputeSideMove( cmd );
+		// Determine forward movement
+		ComputeForwardMove( cmd );
 
-			// Determine vertical movement
-			ComputeUpwardMove( cmd );
+		// Scale based on holding speed key or having too fast of a velocity based on client maximum
+		//  speed.
+		ScaleMovements( cmd );
 
-			// Determine forward movement
-			ComputeForwardMove( cmd );
-
-			// Scale based on holding speed key or having too fast of a velocity based on client maximum
-			//  speed.
-			ScaleMovements( cmd );
-
-			// Allow mice and other controllers to add their inputs
-			ControllerMove( frametime, cmd );
-	#ifdef SIXENSE
-			g_pSixenseInput->SixenseFrame( frametime, cmd ); 
-
-			if( g_pSixenseInput->IsEnabled() )
-			{
-				g_pSixenseInput->SetView( frametime, cmd );
-			}
-	#endif
-		}
-		else
-		{
-			// need to run and reset mouse input so that there is no view pop when unpausing
-			if ( !m_fCameraInterceptingMouse && m_fMouseActive )
-			{
-				float mx, my;
-				GetAccumulatedMouseDeltasAndResetAccumulators( &mx, &my );
-				ResetMouse();
-			}
-		}
-
-		// Retreive view angles from engine ( could have been set in IN_AdjustAngles above )
-		engine->GetViewAngles( viewangles );
-
-		// Set button and flag bits, don't blow away state
+		// Allow mice and other controllers to add their inputs
+		ControllerMove( frametime, cmd );
 #ifdef SIXENSE
+		g_pSixenseInput->SixenseFrame( frametime, cmd ); 
+
 		if( g_pSixenseInput->IsEnabled() )
 		{
-			// Some buttons were set in SixenseUpdateKeys, so or in any real keypresses
-			cmd->buttons |= GetButtonBits( 0 );
+			g_pSixenseInput->SetView( frametime, cmd );
 		}
-		else
-		{
-			cmd->buttons = GetButtonBits( 0 );
-		}
-#else
-		cmd->buttons = GetButtonBits( 0 );
 #endif
+	}
 
-		// Use new view angles if alive, otherwise user last angles we stored off.
-		if ( g_iAlive )
-		{
-			VectorCopy( viewangles, cmd->viewangles );
-			VectorCopy( viewangles, m_angPreviousViewAngles );
-		}
-		else
-		{
-			VectorCopy( m_angPreviousViewAngles, cmd->viewangles );
-		}
+	// Retreive view angles from engine ( could have been set in IN_AdjustAngles above )
+	engine->GetViewAngles( viewangles );
 
-		// Let the move manager override anything it wants to.
-		if ( g_pClientMode->CreateMove( frametime, cmd ) )
-		{
-			// Get current view angles after the client mode tweaks with it
+	// Set button and flag bits, don't blow away state
 #ifdef SIXENSE
-			// Only set the engine angles if sixense is not enabled. It is done in SixenseInput::SetView otherwise.
-			if ( !g_pSixenseInput->IsEnabled() )
-			{
-				engine->SetViewAngles( cmd->viewangles );
-			}
-#else
-			engine->SetViewAngles( cmd->viewangles );
-
-#endif
-			prediction->SetLocalViewAngles( cmd->viewangles );
-		}
-
-		// Let the headtracker override the view at the very end of the process so
-		// that vehicles and other stuff in g_pClientMode->CreateMove can override 
-		// first
-		if ( active && UseVR() )
-		{
-			C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-			if( pPlayer && !pPlayer->GetVehicle() )
-			{
-				QAngle curViewangles, newViewangles;
-				Vector curMotion, newMotion;
-				engine->GetViewAngles( curViewangles );
-				curMotion.Init ( 
-					cmd->forwardmove,
-					cmd->sidemove,
-					cmd->upmove );
-				g_ClientVirtualReality.OverridePlayerMotion ( frametime, originalViewangles, curViewangles, curMotion, &newViewangles, &newMotion );
-				engine->SetViewAngles( newViewangles );
-				cmd->forwardmove = newMotion[0];
-				cmd->sidemove = newMotion[1];
-				cmd->upmove = newMotion[2];
-
-				cmd->viewangles = newViewangles;
-				prediction->SetLocalViewAngles( cmd->viewangles );
-			}
-		}
-	};
-
-	// TODO_ENHANCED:
-	// 
-	// Be sure to set the usercmd once
-	// because CreateMove won't be able to adjust angles anyway since accumulators will be reset to zero.
-	// How ever when fps is lower than tickrate, this function is actually never called into the engine
-	// In order to use interval per tick instead of frametime.
-
-	if ( number_of_ticks_this_frame > 0 )
+	if( g_pSixenseInput->IsEnabled() )
 	{
-		// Sometimes, when fps is too low or framerate suddently dropped,
-		// We need to do this to prevent CreateMove using old commands.
-		
-		// TODO_ENHANCED:
-		// We will need this eventually, 
-		// but since accumulators gets reset to zero, its actually better to let it like this.
-		// Maybe if the accumulators aren't zeros per number_of_ticks_this_frame,
-		// we could get more accurate viewangles changes.
-
-		// frametime /= number_of_ticks_this_frame;
-
-		for (int i = 0; i < number_of_ticks_this_frame; i++)
-		{
-			cmd = &m_pCommands[(current_command + i) % MULTIPLAYER_BACKUP];
-			UpdateMovements();
-		}
+		// Some buttons were set in SixenseUpdateKeys, so or in any real keypresses
+		cmd->buttons |= GetButtonBits( 0 );
 	}
 	else
 	{
-		cmd = &dummy;
-		UpdateMovements();
+		cmd->buttons = GetButtonBits( 0 );
+	}
+#else
+	cmd->buttons = GetButtonBits( 0 );
+#endif
+
+	// Use new view angles if alive, otherwise user last angles we stored off.
+	if ( g_iAlive )
+	{
+		VectorCopy( viewangles, cmd->viewangles );
+		VectorCopy( viewangles, m_angPreviousViewAngles );
+	}
+	else
+	{
+		VectorCopy( m_angPreviousViewAngles, cmd->viewangles );
+	}
+
+	// Let the move manager override anything it wants to.
+	if ( g_pClientMode->CreateMove( frametime, cmd ) )
+	{
+		// Get current view angles after the client mode tweaks with it
+		engine->SetViewAngles( cmd->viewangles );
+		prediction->SetLocalViewAngles( cmd->viewangles );
+	}
+
+	// Let the headtracker override the view at the very end of the process so
+	// that vehicles and other stuff in g_pClientMode->CreateMove can override 
+	// first
+	if ( active && UseVR() )
+	{
+		C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+		if( pPlayer && !pPlayer->GetVehicle() )
+		{
+			QAngle curViewangles, newViewangles;
+			Vector curMotion, newMotion;
+			engine->GetViewAngles( curViewangles );
+			curMotion.Init ( 
+				cmd->forwardmove,
+				cmd->sidemove,
+				cmd->upmove );
+			g_ClientVirtualReality.OverridePlayerMotion ( frametime, originalViewangles, curViewangles, curMotion, &newViewangles, &newMotion );
+			engine->SetViewAngles( newViewangles );
+			cmd->forwardmove = newMotion[0];
+			cmd->sidemove = newMotion[1];
+			cmd->upmove = newMotion[2];
+
+			cmd->viewangles = newViewangles;
+			prediction->SetLocalViewAngles( cmd->viewangles );
+		}
 	}
 
 }
 
 void CInput::CreateMove ( int sequence_number, float input_sample_frametime, bool active )
-{
-	VPROF( "CInput::CreateMove" );
-
+{	
 	CUserCmd *cmd = &m_pCommands[ sequence_number % MULTIPLAYER_BACKUP ];
 	CVerifiedUserCmd *pVerified = &m_pVerifiedCommands[ sequence_number % MULTIPLAYER_BACKUP ];
 
+	cmd->Reset();
+
+	cmd->command_number = sequence_number;
+	cmd->tick_count = gpGlobals->tickcount;
+
 	QAngle viewangles;
+	engine->GetViewAngles( viewangles );
+	QAngle originalViewangles = viewangles;
+
+	if ( active || sv_noclipduringpause.GetInt() )
+	{
+		// Determine view angles
+		AdjustAngles ( input_sample_frametime );
+
+		// Determine sideways movement
+		ComputeSideMove( cmd );
+
+		// Determine vertical movement
+		ComputeUpwardMove( cmd );
+
+		// Determine forward movement
+		ComputeForwardMove( cmd );
+
+		// Scale based on holding speed key or having too fast of a velocity based on client maximum
+		//  speed.
+		ScaleMovements( cmd );
+
+		// Allow mice and other controllers to add their inputs
+		ControllerMove( input_sample_frametime, cmd );
+#ifdef SIXENSE
+		g_pSixenseInput->SixenseFrame( input_sample_frametime, cmd ); 
+
+		if( g_pSixenseInput->IsEnabled() )
+		{
+			g_pSixenseInput->SetView( input_sample_frametime, cmd );
+		}
+#endif
+	}
+	else
+	{
+		// need to run and reset mouse input so that there is no view pop when unpausing
+		if ( !m_fCameraInterceptingMouse && m_fMouseActive )
+		{
+			float mx, my;
+			GetAccumulatedMouseDeltasAndResetAccumulators( &mx, &my );
+			ResetMouse();
+		}
+	}
+	// Retreive view angles from engine ( could have been set in IN_AdjustAngles above )
 	engine->GetViewAngles( viewangles );
 
 	// Latch and clear impulse
@@ -1246,7 +1238,52 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 		VectorCopy( m_angPreviousViewAngles, cmd->viewangles );
 	}
 
+	// Let the move manager override anything it wants to.
+	if ( g_pClientMode->CreateMove( input_sample_frametime, cmd ) )
+	{
+		// Get current view angles after the client mode tweaks with it
+#ifdef SIXENSE
+		// Only set the engine angles if sixense is not enabled. It is done in SixenseInput::SetView otherwise.
+		if( !g_pSixenseInput->IsEnabled() )
+		{
+			engine->SetViewAngles( cmd->viewangles );
+		}
+#else
+		engine->SetViewAngles( cmd->viewangles );
+
+#endif
+
+		if ( UseVR() )
+		{
+			C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+			if( pPlayer && !pPlayer->GetVehicle() )
+			{
+				QAngle curViewangles, newViewangles;
+				Vector curMotion, newMotion;
+				engine->GetViewAngles( curViewangles );
+				curMotion.Init ( 
+					cmd->forwardmove,
+					cmd->sidemove,
+					cmd->upmove );
+				g_ClientVirtualReality.OverridePlayerMotion ( input_sample_frametime, originalViewangles, curViewangles, curMotion, &newViewangles, &newMotion );
+				engine->SetViewAngles( newViewangles );
+				cmd->forwardmove = newMotion[0];
+				cmd->sidemove = newMotion[1];
+				cmd->upmove = newMotion[2];
+				cmd->viewangles = newViewangles;
+			}
+			else
+			{
+				Vector vPos;
+				g_ClientVirtualReality.GetTorsoRelativeAim( &vPos, &cmd->viewangles );
+				engine->SetViewAngles( cmd->viewangles );
+			}
+		}
+	}
+
 	m_flLastForwardMove = cmd->forwardmove;
+
+	cmd->random_seed = MD5_PseudoRandom( sequence_number ) & 0x7fffffff;
 
 	HLTVCamera()->CreateMove( cmd );
 #if defined( REPLAY_ENABLED )
@@ -1262,80 +1299,6 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 	}
 	m_EntityGroundContact.RemoveAll();
 #endif
-
-	auto nInterpolationAmountOfTicks = GetClientInterpolationAmountInTicks();
-	auto flInterpolationAmountFrac	 = gpGlobals->next_interpolation_amount_frac;
-
-#ifdef USERCMD_DEBUG_SIMULATION_DATA
-	// Let the compiler auto-vectorize this.
-	for ( int i = 0; i < MAX_EDICTS; i++ )
-	{
-		cmd->simulationdata[i] = {};
-	}
-
-	auto oldfrac						 = gpGlobals->interpolation_amount_frac;
-	gpGlobals->interpolation_amount_frac = gpGlobals->next_interpolation_amount_frac;
-	// We need to interpolate the entities so that it matches client screen
-	C_BaseEntity::InterpolateServerEntities();
-	gpGlobals->interpolation_amount_frac = oldfrac;
-
-	// Send interpolated simulation time for lag compensation, let it also auto-vectorize this.
-	for ( auto pEntity = ClientEntityList().FirstBaseEntity(); pEntity != NULL;
-		  ent		   = ClientEntityList().NextBaseEntity( pEntity ) )
-	{
-		const auto& simulatedResult			 = pEntity->m_iv_nSimulatedTickCount.GetLastReferencedResult();
-		auto nInterpolatedSimulatedTickCount = pEntity->m_nInterpolatedSimulatedTickCount;
-
-		cmd->simulationdata[i].sim_tick_count	   = simulatedResult.frac > 0.0f ? simulatedResult.startref :
-																				   nInterpolatedSimulatedTickCount;
-		cmd->simulationdata[i].is_sim_interpolated = simulatedResult.frac > 0.0f;
-
-		// TODO_ENHANCED: Debugging purpose, just to be sure that we're on the same timeline
-		cmd->simulationdata[i].interpolated_sim_tick_count = nInterpolatedSimulatedTickCount;
-		cmd->simulationdata[i].end_sim_tick_count		   = simulatedResult.frac > 0.0f ? simulatedResult.endref :
-																						   nInterpolatedSimulatedTickCount;
-
-		auto pBaseAnimation = pEntity->GetBaseAnimating();
-
-		if ( !pBaseAnimation )
-		{
-			continue;
-		}
-
-		const auto& animatedResult			= pBaseAnimation->m_iv_nAnimatedTickCount.GetLastReferencedResult();
-		auto nInterpolatedAnimatedTickCount = pBaseAnimation->m_nInterpolatedAnimatedTickCount;
-
-		cmd->simulationdata[i].anim_tick_count		= animatedResult.frac > 0.0f ? animatedResult.startref :
-																				   nInterpolatedAnimatedTickCount;
-		cmd->simulationdata[i].is_anim_interpolated = animatedResult.frac > 0.0f;
-
-		// TODO_ENHANCED: Debugging purpose, just to be sure that we're on the same timeline
-		cmd->simulationdata[i].interpolated_anim_tick_count = nInterpolatedAnimatedTickCount;
-		cmd->simulationdata[i].end_anim_tick_count			= animatedResult.frac > 0.0f ? animatedResult.endref :
-																						   nInterpolatedAnimatedTickCount;
-	}
-#endif
-
-#ifdef CSTRIKE_DLL
-	static ConVarRef cl_bullet_debugger_enable( "cl_bullet_debugger_enable" );
-	static ConVarRef cl_bullet_debugger_show_hitboxes( "cl_bullet_debugger_show_hitboxes" );
-	static ConVarRef cl_bullet_debugger_show_traces( "cl_bullet_debugger_show_traces" );
-
-	cmd->debug_flags = CUserCmd::DEBUG_FLAG_NONE;
-
-	if ( cl_bullet_debugger_enable.GetBool() && cl_bullet_debugger_show_hitboxes.GetBool() )
-	{
-		cmd->debug_flags |= CUserCmd::DEBUG_FLAG_FIRE;
-	}
-
-	if ( cl_bullet_debugger_enable.GetBool() && cl_bullet_debugger_show_traces.GetBool() )
-	{
-		cmd->debug_flags |= CUserCmd::DEBUG_FLAG_HIT;
-	}
-#endif
-
-	cmd->interpolated_amount_frac = nInterpolationAmountOfTicks ? flInterpolationAmountFrac : 0;
-	cmd->snapshot_tickcount		  = gpGlobals->predicted_snapshot_tickcount - nInterpolationAmountOfTicks;
 
 	pVerified->m_cmd = *cmd;
 	pVerified->m_crc = cmd->GetChecksum();
@@ -1451,7 +1414,14 @@ CUserCmd *CInput::GetUserCmd( int sequence_number )
 {
 	Assert( m_pCommands );
 
-	return &m_pCommands[ sequence_number % MULTIPLAYER_BACKUP ];
+	CUserCmd *usercmd = &m_pCommands[ sequence_number % MULTIPLAYER_BACKUP ];
+
+	if ( usercmd->command_number != sequence_number )
+	{
+		return NULL;	// usercmd was overwritten by newer command
+	}
+
+	return usercmd;
 }
 
 //-----------------------------------------------------------------------------
