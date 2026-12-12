@@ -24,7 +24,7 @@
 
 #define MAX_ARRAY_ELEMENTS	2048		// a network array should have more that 1024 elements
 
-#define HIGH_DEFAULT		2048.0f * 2048.0f
+#define HIGH_DEFAULT		-121121.121121f
 
 #define BITS_FULLRES	-1	// Use the full resolution of the type being encoded.
 #define BITS_WORLDCOORD	-2	// Encode as a world coordinate.
@@ -101,8 +101,10 @@
 
 class SendProp;
 
-// The day we do this, we break all mods until they recompile. TODO_ENHANCED: we do.
-#define SUPPORTS_INT64
+// The day we do this, we break all mods until they recompile.
+// LOCAL (retail parity): retail g_PropTypeFns has only 7 entries (no
+// DPT_Int64 slot; Int64_* are dead stubs) — SUPPORTS_INT64 stays OFF.
+//#define SUPPORTS_INT64
 
 typedef enum
 {
@@ -113,7 +115,9 @@ typedef enum
 	DPT_String,
 	DPT_Array,	// An array of the base types (can't be of datatables).
 	DPT_DataTable,
-	DPT_Quaternion, // makes DPT 16 to 20 bytes
+#if 0 // We can't ship this since it changes the size of DTVariant to be 20 bytes instead of 16 and that breaks MODs!!!
+	DPT_Quaternion,
+#endif
 
 #ifdef SUPPORTS_INT64
 	DPT_Int64,
@@ -150,10 +154,12 @@ public:
 							Q_snprintf( text, sizeof(text), "(%.3f,%.3f)", 
 								m_Vector[0], m_Vector[1] );
 							break;
+#if 0 // We can't ship this since it changes the size of DTVariant to be 20 bytes instead of 16 and that breaks MODs!!!
 						case DPT_Quaternion :
 							Q_snprintf( text, sizeof(text), "(%.3f,%.3f,%.3f %.3f)", 
 								m_Vector[0], m_Vector[1], m_Vector[2], m_Vector[3] );
 							break;
+#endif
 						case DPT_String : 
 							if ( m_pString ) 
 								return m_pString;
@@ -185,7 +191,11 @@ public:
 		int		m_Int;
 		const char	*m_pString;
 		void	*m_pData;	// For DataTables.
+#if 0 // We can't ship this since it changes the size of DTVariant to be 20 bytes instead of 16 and that breaks MODs!!!
 		float	m_Vector[4];
+#else
+		float	m_Vector[3];
+#endif
 
 #ifdef SUPPORTS_INT64
 		int64	m_Int64;

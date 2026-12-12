@@ -189,19 +189,6 @@ struct MatchingProp_t
 
 static bool MatchRecvPropsToSendProps_R( CUtlRBTree< MatchingProp_t, unsigned short >& lookup, char const *sendTableName, SendTable *pSendTable, RecvTable *pRecvTable, bool bAllowMismatches, bool *pAnyMismatches )
 {
-    /* If no name (EHANDLE) hack it */
-	for ( int i=0; i < pRecvTable->GetNumProps(); i++ )
-	{
-		RecvProp *pProp = pRecvTable->GetProp( i );
-
-        if (!pProp->GetName())
-        {
-            char buffer[256];
-            V_sprintf_safe(buffer, "%s[%i]", pSendTable->m_pNetTableName, i );
-            pProp->m_pVarName = COM_StringCopy(buffer);
-		}
-	}
-
 	for ( int i=0; i < pSendTable->m_nProps; i++ )
 	{
 		SendProp *pSendProp = &pSendTable->m_pProps[i];
@@ -438,7 +425,10 @@ bool RecvTable_CreateDecoders( const CStandardSendProxies *pSendProxies, bool bA
 	// First, now that we've supposedly received all the SendTables that we need,
 	// set their datatable child pointers.
 	if ( !SetupClientSendTableHierarchy() )
+	{
+		Msg( "[DT_DEBUG] SetupClientSendTableHierarchy failed\n" );
 		return false;
+	}
 
 	FOR_EACH_LL( g_RecvDecoders, i )
 	{
@@ -448,18 +438,27 @@ bool RecvTable_CreateDecoders( const CStandardSendProxies *pSendProxies, bool bA
 		// It should already have been linked to its ClientSendTable.
 		Assert( pDecoder->m_pClientSendTable );
 		if ( !pDecoder->m_pClientSendTable )
+		{
+			Msg( "[DT_DEBUG] null ClientSendTable for decoder\n" );
 			return false;
+		}
 
 
 		// For each decoder, precalculate the SendTable's flat property list.
 		if ( !pDecoder->m_Precalc.SetupFlatPropertyArray() )
+		{
+			Msg( "[DT_DEBUG] SetupFlatPropertyArray failed for %s\n", pDecoder->GetSendTable()->m_pNetTableName );
 			return false;
+		}
 
 		CUtlRBTree< MatchingProp_t, unsigned short >	PropLookup( 0, 0, MatchingProp_t::LessFunc );
 
 		// Now match RecvProp with SendProps.
 		if ( !MatchRecvPropsToSendProps_R( PropLookup, pDecoder->GetSendTable()->m_pNetTableName, pDecoder->GetSendTable(), FindRecvTable( pDecoder->GetSendTable()->m_pNetTableName ), bAllowMismatches, pAnyMismatches ) )
+		{
+			Msg( "[DT_DEBUG] MatchRecvPropsToSendProps_R failed for %s\n", pDecoder->GetSendTable()->m_pNetTableName );
 			return false;
+		}
 	
 		// Now fill out the matching RecvProp array.
 		CSendTablePrecalc *pPrecalc = &pDecoder->m_Precalc;
@@ -678,6 +677,8 @@ void RecvTable_CopyEncoding( RecvTable *pTable, bf_read *pIn, bf_write *pOut, in
 {
 	RecvTable_MergeDeltas( pTable, NULL, pIn, pOut, objectID );
 }
+
+
 
 
 

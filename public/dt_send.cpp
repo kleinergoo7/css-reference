@@ -8,7 +8,6 @@
 
 
 #include "dt_send.h"
-#include "dt_common.h"
 #include "mathlib/mathlib.h"
 #include "mathlib/vector.h"
 #include "tier0/dbg.h"
@@ -183,9 +182,8 @@ void SendProxy_AngleToFloat( const SendProp *pProp, const void *pStruct, const v
 {
 	float angle;
 
-	// TODO_ENHANCED: anglemod => This cause the angle to not have perfectly aligned angles and causes lag compensation issues !
 	angle = *((float*)pData);
-	pOut->m_Float = angle;
+	pOut->m_Float = anglemod( angle );
 
 	Assert( IsFinite( pOut->m_Float ) );
 }
@@ -198,11 +196,10 @@ void SendProxy_FloatToFloat( const SendProp *pProp, const void *pStruct, const v
 
 void SendProxy_QAngles( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID )
 {
-	// TODO_ENHANCED: same as SendProxy_AngleToFloat
 	QAngle *v = (QAngle*)pData;
-	pOut->m_Vector[0] = v->x;
-	pOut->m_Vector[1] = v->y;
-	pOut->m_Vector[2] = v->z;
+	pOut->m_Vector[0] = anglemod( v->x );
+	pOut->m_Vector[1] = anglemod( v->y );
+	pOut->m_Vector[2] = anglemod( v->z );
 }
 
 void SendProxy_VectorToVector( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID)
@@ -222,6 +219,7 @@ void SendProxy_VectorXYToVectorXY( const SendProp *pProp, const void *pStruct, c
 	pOut->m_Vector[1] = v[1];
 }
 
+#if 0 // We can't ship this since it changes the size of DTVariant to be 20 bytes instead of 16 and that breaks MODs!!!
 void SendProxy_QuaternionToQuaternion( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID)
 {
 	Quaternion& q = *(Quaternion*)pData;
@@ -231,6 +229,7 @@ void SendProxy_QuaternionToQuaternion( const SendProp *pProp, const void *pStruc
 	pOut->m_Vector[2] = q[2];
 	pOut->m_Vector[3] = q[3];
 }
+#endif
 
 void SendProxy_Int8ToInt32( const SendProp *pProp, const void *pStruct, const void *pData, DVariant *pOut, int iElement, int objectID)
 {
@@ -375,31 +374,30 @@ SendProp SendPropFloat(
 	)
 {
 	SendProp ret;
-	
+
 	if ( varProxy == SendProxy_FloatToFloat )
 	{
 		Assert( sizeofVar == 0 || sizeofVar == 4 );
 	}
 
-    // TODO_ENHANCED: These variables will get compressed with zstd
-    flags = SPROP_NOSCALE;
-    nBits = 0;
-    
 	if ( nBits <= 0 || nBits == 32 )
 	{
 		flags |= SPROP_NOSCALE;
 		fLowValue = 0.f;
 		fHighValue = 0.f;
-    }
+	}
 	else
-    {
-        if (fHighValue == HIGH_DEFAULT)
-        {
-            fLowValue = -HIGH_DEFAULT;
-        }
-    }
+	{
+		if(fHighValue == HIGH_DEFAULT)
+			fHighValue = (1 << nBits);
 
-    ret.m_Type = DPT_Float;
+		if (flags & SPROP_ROUNDDOWN)
+			fHighValue = fHighValue - ((fHighValue - fLowValue) / (1 << nBits));
+		else if (flags & SPROP_ROUNDUP)
+			fLowValue = fLowValue + ((fHighValue - fLowValue) / (1 << nBits));
+	}
+
+	ret.m_Type = DPT_Float;
 	ret.m_pVarName = pVarName;
 	ret.SetOffset( offset );
 	ret.m_nBits = nBits;
@@ -432,23 +430,8 @@ SendProp SendPropVector(
 		Assert(sizeofVar == sizeof(Vector));
 	}
 
-    // TODO_ENHANCED: These variables will get compressed with zstd
-    flags = SPROP_NOSCALE;
-    nBits = 0;
-    
-	if ( nBits <= 0 || nBits == 32 )
-	{
+	if ( nBits == 32 )
 		flags |= SPROP_NOSCALE;
-		fLowValue = 0.f;
-		fHighValue = 0.f;
-    }
-	else
-    {
-        if (fHighValue == HIGH_DEFAULT)
-        {
-            fLowValue = -HIGH_DEFAULT;
-        }
-    }
 
 	ret.m_Type = DPT_Vector;
 	ret.m_pVarName = pVarName;
@@ -483,23 +466,8 @@ SendProp SendPropVectorXY(
 		Assert(sizeofVar == sizeof(Vector));
 	}
 
-    // TODO_ENHANCED: These variables will get compressed with zstd
-    flags = SPROP_NOSCALE;
-    nBits = 0;
-
-	if ( nBits <= 0 || nBits == 32 )
-	{
+	if ( nBits == 32 )
 		flags |= SPROP_NOSCALE;
-		fLowValue = 0.f;
-		fHighValue = 0.f;
-    }
-	else
-    {
-        if (fHighValue == HIGH_DEFAULT)
-        {
-            fLowValue = -HIGH_DEFAULT;
-        }
-    }
 
 	ret.m_Type = DPT_VectorXY;
 	ret.m_pVarName = pVarName;
@@ -516,6 +484,7 @@ SendProp SendPropVectorXY(
 	return ret;
 }
 
+#if 0 // We can't ship this since it changes the size of DTVariant to be 20 bytes instead of 16 and that breaks MODs!!!
 SendProp SendPropQuaternion(
 	const char *pVarName,
 	int offset,
@@ -534,23 +503,8 @@ SendProp SendPropQuaternion(
 		Assert(sizeofVar == sizeof(Quaternion));
 	}
 
-    // TODO_ENHANCED: These variables will get compressed with zstd
-    flags = SPROP_NOSCALE;
-    nBits = 0;
-
-	if ( nBits <= 0 || nBits == 32 )
-	{
+	if ( nBits == 32 )
 		flags |= SPROP_NOSCALE;
-		fLowValue = 0.f;
-		fHighValue = 0.f;
-    }
-	else
-    {
-        if (fHighValue == HIGH_DEFAULT)
-        {
-            fLowValue = -HIGH_DEFAULT;
-        }
-    }
 
 	ret.m_Type = DPT_Quaternion;
 	ret.m_pVarName = pVarName;
@@ -566,6 +520,7 @@ SendProp SendPropQuaternion(
 
 	return ret;
 }
+#endif
 
 SendProp SendPropAngle(
 	const char *pVarName,
@@ -582,10 +537,6 @@ SendProp SendPropAngle(
 	{
 		Assert(sizeofVar == 4);
 	}
-
-	// TODO_ENHANCED: These variables will get compressed with zstd
-	flags = SPROP_NOSCALE;
-	nBits = 0;
 
 	if ( nBits == 32 )
 		flags |= SPROP_NOSCALE;
@@ -619,10 +570,6 @@ SendProp SendPropQAngles(
 	{
 		Assert(sizeofVar == 4);
 	}
-
-	// TODO_ENHANCED: These variables will get compressed with zstd
-	flags = SPROP_NOSCALE;
-	nBits = 0;
 
 	if ( nBits == 32 )
 		flags |= SPROP_NOSCALE;
