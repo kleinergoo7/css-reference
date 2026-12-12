@@ -304,6 +304,12 @@ public:
 
 	CGameMenu(vgui::Panel *parent, const char *name) : BaseClass(parent, name) 
 	{
+		// LOCAL (retail parity): retail GameUI scales the main menu
+		// proportionally (MenuItemHeight and menu font tall are already
+		// proportional-scaled values); this fork only did so behind the
+		// -gameuiproportionality flag.
+		SetProportional( true );
+
 		if ( GameUI().IsConsoleUI() )
 		{
 			// shows graphic button hints
@@ -1600,12 +1606,9 @@ CGameMenu *CBasePanel::RecursiveLoadGameMenu(KeyValues *datafile)
 {
 	CGameMenu *menu = new CGameMenu(this, datafile->GetName());
 
-	wchar_t *pString = g_pVGuiLocalize->Find( "#GameUI_Console" );
-
-	if( pString )
-		menu->AddMenuItem("Console", V_wcsupr(pString), "OpenConsole", this);
-	else
-		menu->AddMenuItem("Console", "CONSOLE", "OpenConsole", this);
+	// LOCAL (retail parity): retail CS:S GameUI does not add a hardcoded
+	// Console item (retail main menu starts at Find Servers); the SDK2013
+	// baseline block that added it here is removed.
 
 	bool bFoundServerBrowser = false;
 
@@ -1629,8 +1632,10 @@ CGameMenu *CBasePanel::RecursiveLoadGameMenu(KeyValues *datafile)
 		const char *cmd = dat->GetString("command", NULL);
 		const char *name = dat->GetString("name", label);
 
-		if ( cmd && (!Q_stricmp( cmd, "OpenFriendsDialog" )
-			|| !Q_stricmp( cmd, "engine bug" )) )
+		// LOCAL (retail parity): retail CS:S gamemenu.res includes the
+		// Report Bug item (command "engine bug") and retail shows it;
+		// the baseline skip of that command is removed.
+		if ( cmd && !Q_stricmp( cmd, "OpenFriendsDialog" ) )
 			continue;
 
 		menu->AddMenuItem(name, label, cmd, this, dat);

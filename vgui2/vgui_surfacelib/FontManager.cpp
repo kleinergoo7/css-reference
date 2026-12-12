@@ -9,6 +9,9 @@
 #include "vgui_surfacelib/FontManager.h"
 #include <vgui/ISurface.h>
 #include <tier0/dbg.h>
+#ifdef POSIX
+#include <stdlib.h>
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
@@ -44,10 +47,12 @@ CFontManager::CFontManager()
 	m_Win32Fonts.EnsureCapacity( MAX_INITIAL_FONTS );
 
 #ifdef POSIX
-	FT_Error error = FT_Init_FreeType( &library ); 
+	FT_Error error = FT_Init_FreeType( &library );
 	if ( error )
 		Error( "Unable to initalize freetype library, is it installed?" );
 	m_pFontDataHelper = NULL;
+	m_pFcConfig = NULL;
+	m_bFcInitDone = false;
 #endif
 
 	// setup our text locale
@@ -79,6 +84,58 @@ CFontManager::~CFontManager()
 	FT_Done_FreeType( library );
 #endif
 }
+
+#ifdef POSIX
+//-----------------------------------------------------------------------------
+// Purpose: loads a private fontconfig config from the bundled platform
+//	fontconfig/fonts.conf (mirroring retail). On failure m_pFcConfig stays
+//	NULL and callers fall back to the system fontconfig config.
+//-----------------------------------------------------------------------------
+void CFontManager::EnsureFontConfigInit()
+{
+	if ( m_bFcInitDone )
+		return;
+	if ( !m_pFileSystem )
+		return;
+
+	m_bFcInitDone = true;
+	m_pFcConfig = NULL;
+
+	char szFullPath[MAX_PATH];
+	szFullPath[0] = '\0';
+	if ( !m_pFileSystem->RelativePathToFullPath( "fontconfig/fonts.conf", "PLATFORM", szFullPath, sizeof( szFullPath ) ) )
+		return;
+
+	m_pFileSystem->GetLocalCopy( szFullPath );
+
+	char szLocalPath[MAX_PATH];
+	szLocalPath[0] = '\0';
+	const char *pszLocal = m_pFileSystem->GetLocalPath( szFullPath, szLocalPath, sizeof( szLocalPath ) );
+	if ( pszLocal )
+		Q_strncpy( szFullPath, pszLocal, sizeof( szFullPath ) );
+
+	char szLocalDir[MAX_PATH];
+	Q_strncpy( szLocalDir, szFullPath, sizeof( szLocalDir ) );
+	char *pchSep = NULL;
+	for ( char *p = szLocalDir; *p; p++ )
+	{
+		if ( *p == '/' || *p == '\\' )
+			pchSep = p;
+	}
+	if ( pchSep )
+		*pchSep = '\0';
+	if ( !szLocalDir[0] )
+		return;
+
+	setenv( "FONTCONFIG_PATH", szLocalDir, 1 );
+	setenv( "PANGO_SYSCONFDIR", ".", 1 );
+	setenv( "PANGO_LIBDIR", ".", 1 );
+
+	m_pFcConfig = FcInitLoadConfigAndFonts();
+	if ( m_pFcConfig )
+		FcConfigSetCurrent( m_pFcConfig );
+}
+#endif // POSIX
 
 //-----------------------------------------------------------------------------
 // Purpose: frees the fonts
@@ -309,6 +366,10 @@ bool CFontManager::SetBitmapFontGlyphSet(HFont font, const char *windowsFontName
 //-----------------------------------------------------------------------------
 font_t *CFontManager::CreateOrFindWin32Font(const char *windowsFontName, int tall, int weight, int blur, int scanlines, int flags)
 {
+#ifdef POSIX
+	EnsureFontConfigInit();
+#endif
+
 	// see if we already have the win32 font
 	font_t *winFont = NULL;
 	int i;
@@ -331,16 +392,17 @@ font_t *CFontManager::CreateOrFindWin32Font(const char *windowsFontName, int tal
 
 #ifdef POSIX
 		int memSize = 0;
-		void *pchFontData = m_pFontDataHelper( windowsFontName, memSize, NULL );
+		const bool bItalic = ( flags & vgui::ISurface::FONTFLAG_ITALIC ) != 0;
+		void *pchFontData = m_pFontDataHelper( windowsFontName, memSize, NULL, false, weight, bItalic );
 
 		if( !pchFontData )
 		{
 			// If we didn't find the font data in the font cache, then get the font filename...
-			char *filename = CLinuxFont::GetFontFileName( windowsFontName, flags );
+			char *filename = CLinuxFont::GetFontFileName( windowsFontName, weight, flags );
 			if( filename )
 			{
 				// ... and try to add it to the font cache.
-				pchFontData = m_pFontDataHelper( windowsFontName, memSize, filename );
+				pchFontData = m_pFontDataHelper( windowsFontName, memSize, filename, false, weight, bItalic );
 				free( filename );
 			}
 		}

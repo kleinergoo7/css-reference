@@ -960,6 +960,7 @@ public:
 	MaterialFogMode_t GetSceneFogMode( );
 	MaterialFogMode_t GetPixelFogMode( );
 	int GetPixelFogCombo( );//0 is either range fog, or no fog simulated with rigged range fog values. 1 is height fog
+	int GetPixelFogCombo1( bool bSupportsRadial );
 	bool ShouldUsePixelFogForMode( MaterialFogMode_t fogMode );
 	void SceneFogColor3ub( unsigned char r, unsigned char g, unsigned char b );
 	void GetSceneFogColor( unsigned char *rgb );
@@ -6020,6 +6021,18 @@ int CShaderAPIDx8::GetPixelFogCombo( void )
 	if( (m_SceneFogMode != MATERIAL_FOG_NONE) && ShouldUsePixelFogForMode( m_SceneFogMode ) )
 		return m_SceneFogMode - 1; //PIXELFOGTYPE dynamic combos are shifted down one. MATERIAL_FOG_NONE is simulated by range fog with rigged parameters. Gets rid of a dynamic combo across the ps2x set
 	else	
+		return MATERIAL_FOG_NONE;
+}
+
+int CShaderAPIDx8::GetPixelFogCombo1( bool bSupportsRadial )
+{
+	// NOTE: css_enhanced has no radial-fog state/convar anywhere in the
+	// shaderapi or engine, so the PIXEL_FOG_TYPE_RANGE_RADIAL (2) case can
+	// never be selected here; bSupportsRadial is accepted for retail API
+	// compatibility but intentionally unused.
+	if( (m_SceneFogMode != MATERIAL_FOG_NONE) && ShouldUsePixelFogForMode( m_SceneFogMode ) )
+		return m_SceneFogMode - 1; //0 = range fog, 1 = height fog (LINEAR_BELOW_FOG_Z)
+	else
 		return MATERIAL_FOG_NONE;
 }
 

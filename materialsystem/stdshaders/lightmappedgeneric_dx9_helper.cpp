@@ -21,6 +21,8 @@ ConVar mat_disable_lightwarp( "mat_disable_lightwarp", "0" );
 ConVar mat_disable_fancy_blending( "mat_disable_fancy_blending", "0" );
 ConVar mat_fullbright( "mat_fullbright","0", FCVAR_CHEAT );
 ConVar my_mat_fullbright( "mat_fullbright","0", FCVAR_CHEAT );
+
+ConVar r_lightmap_bicubic( "r_lightmap_bicubic", "0", FCVAR_NONE, "Enable bi-cubic (high quality) lightmap sampling." );
 extern ConVar r_flashlight_version2;
 
 class CLightmappedGeneric_DX9_Context : public CBasePerMaterialContextData
@@ -314,8 +316,6 @@ void DrawLightmappedGeneric_DX9_Internal(CBaseVSShader *pShader, IMaterialVar** 
 			(info.m_nBlendModulateTexture != -1) &&
 			(params[info.m_nBlendModulateTexture]->IsTexture() );
 		bool hasNormalMapAlphaEnvmapMask = IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK );
-		// Parallax cubemaps, enable only if explicit.
-		bool hasParallaxCorrection = info.m_nEnableParallaxCubemaps != -1 && params[info.m_nEnableParallaxCubemaps]->GetIntValue() > 0;
 
 		if ( hasFlashlight && !IsX360() )				
 		{
@@ -577,8 +577,6 @@ void DrawLightmappedGeneric_DX9_Internal(CBaseVSShader *pShader, IMaterialVar** 
 #ifdef _X360
 					SET_STATIC_PIXEL_SHADER_COMBO_NEW( FLASHLIGHT, hasFlashlight);
 #endif
-					// Parallax cubemaps enabled for 2_0b and onwards
-					SET_STATIC_PIXEL_SHADER_COMBO_NEW( PARALLAXCORRECT, hasParallaxCorrection );
 					SET_STATIC_PIXEL_SHADER_NEW( lightmappedgeneric_ps20b );
 				}
 				else
@@ -863,28 +861,6 @@ void DrawLightmappedGeneric_DX9_Internal(CBaseVSShader *pShader, IMaterialVar** 
 				pContextData->m_SemiStaticCmdsOut.BindTexture( pShader, SHADER_SAMPLER3, info.m_nBlendModulateTexture, -1 );
 			}
 
-			// Parallax cubemaps
-			if ( hasParallaxCorrection )
-			{
-				pContextData->m_SemiStaticCmdsOut.SetPixelShaderConstant( 21, params[info.m_nEnvmapOrigin]->GetVecValue() );
-
-				float *vecs[3];
-				vecs[0] = const_cast<float *>( params[info.m_nEnvmapParallaxObb1]->GetVecValue() );
-				vecs[1] = const_cast<float *>( params[info.m_nEnvmapParallaxObb2]->GetVecValue() );
-				vecs[2] = const_cast<float *>( params[info.m_nEnvmapParallaxObb3]->GetVecValue() );
-				float matrix[4][4];
-				for ( int i = 0; i < 3; i++ )
-				{
-					for ( int j = 0; j < 4; j++ )
-					{
-						matrix[i][j] = vecs[i][j];
-					}
-				}
-				matrix[3][0] = matrix[3][1] = matrix[3][2] = 0;
-				matrix[3][3] = 1;
-				pContextData->m_SemiStaticCmdsOut.SetPixelShaderConstant( 22, &matrix[0][0], 4 );
-			}
-
 			pContextData->m_SemiStaticCmdsOut.End();
 		}
 	}
@@ -948,12 +924,13 @@ void DrawLightmappedGeneric_DX9_Internal(CBaseVSShader *pShader, IMaterialVar** 
 			DECLARE_DYNAMIC_PIXEL_SHADER_NEW( lightmappedgeneric_ps20b );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO_NEW( FASTPATH,  bPixelShaderFastPath || pContextData->m_bPixelShaderForceFastPathBecauseOutline );
  			SET_DYNAMIC_PIXEL_SHADER_COMBO_NEW( FASTPATHENVMAPCONTRAST,  bPixelShaderFastPath && envmapContrast == 1.0f );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO_NEW( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO_NEW( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo1( true ) );
 			
 			// Don't write fog to alpha if we're using translucency
 			SET_DYNAMIC_PIXEL_SHADER_COMBO_NEW( WRITE_DEPTH_TO_DESTALPHA, bWriteDepthToAlpha );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO_NEW( WRITEWATERFOGTODESTALPHA, bWriteWaterFogToAlpha );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO_NEW( LIGHTING_PREVIEW, nFixedLightingMode );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO_NEW( BICUBIC_LIGHTMAP, r_lightmap_bicubic.GetBool() ? 1 : 0 );
 			
 			SET_DYNAMIC_PIXEL_SHADER_CMD_NEW( DynamicCmdsOut, lightmappedgeneric_ps20b );
 		}

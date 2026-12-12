@@ -23,7 +23,6 @@
 #if HAVE_FC
 #include <fontconfig/fontconfig.h>
 #endif
-#include <freetype/ftbitmap.h>
 #include "materialsystem/imaterialsystem.h"
 
 #include "vgui_surfacelib/FontManager.h"
@@ -40,6 +39,20 @@ namespace {
 // to make it an int, shift down the 6 bits and round up if the high bit of the 6
 // bits was set.
 inline int32_t FIXED6_2INT(int32_t x)   { return ( x >> 6 ); }
+// Round-to-nearest 26.6 -> int, mirroring retail: shift down, increment when
+// the 0x20 bit is set, then step back toward zero for negative values.
+#define FIXED6_2INT_ROUND(x) \
+	({ \
+		int32_t _x = (x); \
+		int32_t _r = ( _x >> 6 ); \
+		if ( _x & 0x20 ) \
+		{ \
+			_r++; \
+			if ( _x < 0 ) \
+				_r--; \
+		} \
+		_r; \
+	})
 inline float   FIXED6_2FLOAT(int32_t x) { return (float)x / 64.0f; }
 inline int32_t INT_2FIXED6(int32_t x)   { return x << 6; }
 
@@ -63,6 +76,8 @@ CLinuxFont::CLinuxFont() :
 	m_iWeight = 0;
 	m_iFlags = 0;
 	m_iMaxCharWidth = 0;
+	m_iAscent = 0;
+	m_iDescent = 0;
 	m_bAntiAliased = false;
 	m_bUnderlined = false;
 	m_iBlur = 0;
@@ -99,8 +114,6 @@ void CLinuxFont::CreateFontList()
 		return;
 
 #if HAVE_FC
-	if(!FcInit())
-		return;
     FcConfig *config;
     FcPattern *pat;
     FcObjectSet *os;
@@ -109,7 +122,11 @@ void CLinuxFont::CreateFontList()
     char *file;
 	const char *name;
 
-    config = FcConfigGetCurrent();
+    // Use the private fontconfig config loaded from the bundled
+    // platform/fontconfig/fonts.conf, not the system config.
+    config = FontManager().GetFcConfig();
+    if ( !config )
+		return;
     pat = FcPatternCreate();
     os = FcObjectSetCreate();
     FcObjectSetAdd(os, FC_FILE);
@@ -201,11 +218,14 @@ static FcPattern* FontMatch(const char* type, ...)
     };
     va_end(ap);
 
-    FcConfigSubstitute(NULL, pattern, FcMatchPattern);
+    // Use the private fontconfig config when it loaded successfully; NULL
+    // (system config) is only the fallback when the private load failed.
+    FcConfig *pConfig = FontManager().GetFcConfig();
+    FcConfigSubstitute(pConfig, pattern, FcMatchPattern);
     FcDefaultSubstitute(pattern);
 
     FcResult result;
-    FcPattern* match = FcFontMatch(NULL, pattern, &result);
+    FcPattern* match = FcFontMatch(pConfig, pattern, &result);
     FcPatternDestroy(pattern);
 
     return match;
@@ -369,12 +389,15 @@ bool CLinuxFont::CreateFromMemory(const char *windowsFontName, void *data, int d
 			}
 		}
 
-		m_iAscent = FIXED6_2INT( ascender - descender );
+		// Retail keeps rounded ascender and descender separately; height is
+		// rounded once from the unrounded asc-desc (+effects) sum.
+		m_iAscent = FIXED6_2INT_ROUND( ascender );
+		m_iDescent = FIXED6_2INT_ROUND( descender );
 
 		m_iMaxCharWidth = FIXED6_2INT( m_face->size->metrics.max_advance );
 
 		const int fxpHeight = ascender + -descender + INT_2FIXED6( m_iDropShadowOffset + 2 * m_iOutlineSize );
-		m_iHeight = FIXED6_2INT( fxpHeight );
+		m_iHeight = FIXED6_2INT_ROUND( fxpHeight );
 
 		// If we're exact or we got too small, bail.
 		if ( SetPixelSizesFailed || ( m_iHeight == m_iTall ) || ( m_iHeight < 7 ) || ( m_iHeightRequested <= 1 ) )
@@ -498,25 +521,68 @@ char *TryFindFont(const char *winFontName, bool bBold, int italic)
 //-----------------------------------------------------------------------------
 // Purpose: Given a font name from windows, match it to the filename and return that.
 //-----------------------------------------------------------------------------
-char *CLinuxFont::GetFontFileName( const char *windowsFontName, int flags )
+char *CLinuxFont::GetFontFileName( const char *windowsFontName, int weight, int flags )
 {
-	bool bBold = false;
 	const char *pchFontName = windowsFontName;
 
 	if ( !Q_stricmp( pchFontName, "Tahoma" ) )
 		pchFontName = "Bitstream Vera Sans";
-	else if ( !Q_stricmp( pchFontName, "Arial Black" ) || Q_stristr( pchFontName, "bold" ) )
-		bBold = true;
+
+	// Weight from a name suffix, in retail order, otherwise interpolated
+	// from the scheme weight through the table below.
+	int nFcWeight;
+	if ( Q_stristr( pchFontName, " black" ) || Q_stristr( pchFontName, "-black" ) )
+		nFcWeight = 210;
+	else if ( Q_stristr( pchFontName, " bold" ) || Q_stristr( pchFontName, "-bold" ) )
+		nFcWeight = 200;
+	else if ( Q_stristr( pchFontName, " regular" ) || Q_stristr( pchFontName, "-regular" ) )
+		nFcWeight = 80;
+	else if ( Q_stristr( pchFontName, " semibold" ) || Q_stristr( pchFontName, "-semibold" ) )
+		nFcWeight = 180;
+	else if ( Q_stristr( pchFontName, " light" ) || Q_stristr( pchFontName, "-light" ) )
+		nFcWeight = 50;
+	else
+	{
+		static const int s_aWeightTable[][2] =
+		{
+			{ 100, 0 }, { 200, 40 }, { 300, 50 }, { 380, 75 }, { 400, 80 },
+			{ 500, 100 }, { 600, 180 }, { 700, 200 }, { 800, 205 },
+			{ 900, 210 }, { 1000, 215 },
+		};
+		const int nTableCount = sizeof( s_aWeightTable ) / sizeof( s_aWeightTable[0] );
+		if ( weight <= s_aWeightTable[0][0] )
+		{
+			nFcWeight = s_aWeightTable[0][1];
+		}
+		else if ( weight >= s_aWeightTable[nTableCount - 1][0] )
+		{
+			nFcWeight = s_aWeightTable[nTableCount - 1][1];
+		}
+		else
+		{
+			nFcWeight = s_aWeightTable[nTableCount - 1][1];
+			for ( int i = 1; i < nTableCount; i++ )
+			{
+				if ( weight <= s_aWeightTable[i][0] )
+				{
+					const int x0 = s_aWeightTable[i - 1][0], y0 = s_aWeightTable[i - 1][1];
+					const int x1 = s_aWeightTable[i][0], y1 = s_aWeightTable[i][1];
+					nFcWeight = y0 + ( weight - x0 ) * ( y1 - y0 ) / ( x1 - x0 );
+					break;
+				}
+			}
+		}
+	}
 
 #if !HAVE_FC
-	char *filename = TryFindFont( windowsFontName, bBold, flags & vgui::ISurface::FONTFLAG_ITALIC );
+	const bool bBold = ( nFcWeight >= 200 );
+	char *filename = TryFindFont( windowsFontName, bBold, ( flags & vgui::ISurface::FONTFLAG_ITALIC ) != 0 );
 	if( !filename ) return NULL;
 	Msg("Found font: %s\n", filename);
 	return strdup( filename );
 #else
 	const int italic = ( flags & vgui::ISurface::FONTFLAG_ITALIC ) ? FC_SLANT_ITALIC : FC_SLANT_ROMAN;
 
-	const int nFcWeight = bBold ? FC_WEIGHT_BOLD : FC_WEIGHT_NORMAL;
 	FcPattern *match = FontMatch( FC_FAMILY, FcTypeString, pchFontName,
 								  FC_WEIGHT, FcTypeInteger, nFcWeight,
 								  FC_SLANT, FcTypeInteger, italic,
@@ -561,15 +627,11 @@ void CLinuxFont::GetCharRGBA( wchar_t ch, int rgbaWide, int rgbaTall, unsigned c
 		bShouldAntialias = false;
 	}
 	
-	FT_Error error = FT_Load_Char( m_face, ch, FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL ); 
-	if ( error )
-	{
-		Msg( "Error in FT_Load_Char: ch:%x error:%x\n", (int)ch, error );
-		return;
-	}
-
-	int glyph_index = FT_Get_Char_Index( m_face, ch );
-	error = FT_Load_Glyph( m_face, glyph_index, FT_LOAD_RENDER | FT_LOAD_FLAGS );
+	// Step 8 (per-glyph fallback subsystem) is deferred: when the glyph
+	// index is 0 (and ch is not '\n'/'\r') glyph 0 is loaded and drawn
+	// exactly as before.
+	FT_UInt glyph_index = FT_Get_Char_Index( m_face, ch );
+	FT_Error error = FT_Load_Glyph( m_face, glyph_index, 4 ); // FT_LOAD_RENDER
 	if ( error )
 	{
 		Msg( "Error in FL_Load_Glyph: glyph_index:%d error:%x\n", glyph_index, error );
@@ -578,7 +640,7 @@ void CLinuxFont::GetCharRGBA( wchar_t ch, int rgbaWide, int rgbaTall, unsigned c
 
 	int yBitmapStart = 0;
 	FT_GlyphSlot slot = m_face->glyph;
-	int nSkipRows = (FIXED6_2INT(m_face->size->metrics.ascender) - slot->bitmap_top);
+	int nSkipRows = ( m_iAscent - slot->bitmap_top );
 
 	if( nSkipRows < 0 )
 	{
@@ -591,49 +653,46 @@ void CLinuxFont::GetCharRGBA( wchar_t ch, int rgbaWide, int rgbaTall, unsigned c
 		return;
 	}
 
-	if ( m_face->glyph->bitmap.width == 0 )
+	if ( slot->bitmap.width == 0 )
 	{
 		Msg( "m_face->glyph->bitmap.width is 0 for ch:%d %s\n", (int)ch, m_face->family_name ? m_face->family_name : "??" );
 		return;
 	}
 
-	FT_Bitmap bitmap;
-	FT_Library ftLibrary = FontManager().GetFontLibraryHandle();
-
-	FT_Bitmap_New( &bitmap );
-
-	error = FT_Bitmap_Convert( ftLibrary, &m_face->glyph->bitmap, &bitmap, 1 );
-	if( error == 0 )
 	{
-		uint32 alpha_scale = 1;
-		int Width = MIN( rgbaWide, bitmap.width );
+		const int Width = MIN( rgbaWide, slot->bitmap.width );
 		unsigned char *rgba = prgba + ( nSkipRows * rgbaWide * 4 );
 
-		switch( m_face->glyph->bitmap.pixel_mode )
-		{
-		case FT_PIXEL_MODE_MONO: // 8-bit per pixel bitmap
-			alpha_scale *= 256;
-			break;
-		case FT_PIXEL_MODE_GRAY2: // 2-bit per pixel bitmap
-			alpha_scale *= 64;
-			break;
-		case FT_PIXEL_MODE_GRAY4: // 4-bit per pixel bitmap
-			alpha_scale *= 16;
-			break;
-		}
+		const bool bBGRA = ( slot->bitmap.pixel_mode == FT_PIXEL_MODE_BGRA );
+		// MONO, GRAY, GRAY2, GRAY4 alpha scale factors, indexed by pixel_mode - 1.
+		static const uint32 s_aAlphaScale[] = { 256, 1, 64, 16 };
+		uint32 alpha_scale = 1;
+		if ( !bBGRA && slot->bitmap.pixel_mode >= FT_PIXEL_MODE_MONO && slot->bitmap.pixel_mode <= FT_PIXEL_MODE_GRAY4 )
+			alpha_scale = s_aAlphaScale[ slot->bitmap.pixel_mode - 1 ];
 
-		/* now draw to our target surface */
-		for ( int y = yBitmapStart; y < MIN( bitmap.rows, rgbaTall - nSkipRows ); y++ )
+		/* now draw to our target surface, copying directly from the glyph bitmap */
+		for ( int y = yBitmapStart; y < MIN( slot->bitmap.rows, rgbaTall - nSkipRows ); y++ )
 		{
 			for ( int x = 0; x < Width; x++ )
 			{
-				int rgbaOffset = 4 * ( x + m_iBlur ); // +(rgbaTall-y-1)*rgbaWide*4
-				uint32 alpha = Min( 255U, alpha_scale * bitmap.buffer[ x + y * bitmap.pitch ] );
+				int rgbaOffset = 4 * ( x + m_iBlur );
+				if ( bBGRA )
+				{
+					const int srcIndex = slot->bitmap.pitch * y + 4 * x;
+					rgba[ rgbaOffset + 0 ] = slot->bitmap.buffer[ srcIndex + 2 ];
+					rgba[ rgbaOffset + 1 ] = slot->bitmap.buffer[ srcIndex + 1 ];
+					rgba[ rgbaOffset + 2 ] = slot->bitmap.buffer[ srcIndex + 0 ];
+					rgba[ rgbaOffset + 3 ] = slot->bitmap.buffer[ srcIndex + 3 ];
+				}
+				else
+				{
+					uint32 alpha = Min( 255U, alpha_scale * (uint32)slot->bitmap.buffer[ slot->bitmap.pitch * y + x ] );
 
-				rgba[ rgbaOffset + 0 ] =  255;
-				rgba[ rgbaOffset + 1 ] =  255;
-				rgba[ rgbaOffset + 2 ] =  255;
-				rgba[ rgbaOffset + 3 ] =  alpha;
+					rgba[ rgbaOffset + 0 ] =  255;
+					rgba[ rgbaOffset + 1 ] =  255;
+					rgba[ rgbaOffset + 2 ] =  255;
+					rgba[ rgbaOffset + 3 ] =  alpha;
+				}
 			}
 			rgba += ( rgbaWide * 4 );
 		}
@@ -645,12 +704,6 @@ void CLinuxFont::GetCharRGBA( wchar_t ch, int rgbaWide, int rgbaTall, unsigned c
 		ApplyScanlineEffectToTexture( rgbaWide, rgbaTall, prgba, m_iScanLines );
 		ApplyRotaryEffectToTexture( rgbaWide, rgbaTall, prgba, m_bRotary );
 	}
-	else
-	{
-		Msg( "FT_Bitmap_Convert failed: %d on %s\n", error, m_face->family_name ? m_face->family_name : "??" );
-	}
-
-	FT_Bitmap_Done( ftLibrary, &bitmap );
 }
 
 void CLinuxFont::GetKernedCharWidth( wchar_t ch, wchar_t chBefore, wchar_t chAfter, float &wide, float &abcA, float &abcC )
@@ -810,6 +863,15 @@ int CLinuxFont::GetAscent()
 {
 	assert(IsValid());
 	return m_iAscent;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: returns the descent of the font, in pixels (descent is at or below the baseline)
+//-----------------------------------------------------------------------------
+int CLinuxFont::GetDescent()
+{
+	assert(IsValid());
+	return m_iDescent;
 }
 
 //-----------------------------------------------------------------------------

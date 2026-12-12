@@ -57,6 +57,9 @@ public:
 	// returns the ascent of the font, in pixels (ascent=units above the base line)
 	virtual int GetAscent();
 
+	// returns the descent of the font, in pixels
+	virtual int GetDescent();
+
 	// returns the maximum width of a character, in pixels
 	virtual int GetMaxCharWidth();
 
@@ -83,7 +86,7 @@ public:
 #endif
 
 	// Given a font name from windows, match it to the filename and return that.
-	static char *GetFontFileName(const char *windowsFontName, int flags);
+	static char *GetFontFileName(const char *windowsFontName, int weight, int flags);
 
 
 protected:
@@ -102,6 +105,7 @@ protected:
 	int m_iHeightRequested;
 	int m_iMaxCharWidth;
 	int m_iAscent;
+	int m_iDescent;
 
 	int m_iScanLines;
 	int m_iBlur;

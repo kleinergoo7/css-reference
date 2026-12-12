@@ -1119,6 +1119,11 @@ int CShaderAPIDx10::GetPixelFogCombo( )
 	return 0; //FIXME
 }
 
+int CShaderAPIDx10::GetPixelFogCombo1( bool bSupportsRadial )
+{
+	return 0; //FIXME
+}
+
 void CShaderAPIDx10::FogColor3f( float r, float g, float b )
 {
 }

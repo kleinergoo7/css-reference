@@ -559,13 +559,16 @@ private:
 #if defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
 	struct font_entry
 	{
+		font_entry() : data( NULL ), size( 0 ), weight( 0 ), italic( false ) {}
 		void *data;
 		int size;
+		int weight;
+		bool italic;
 	};
 
 	static CUtlDict< font_entry, unsigned short > m_FontData;
 
-	static void *FontDataHelper( const char *pchFontName, int &size, const char *fontFileName );
+	static void *FontDataHelper( const char *pchFontName, int &size, const char *fontFileName, bool bRegister, int weight, bool italic );
 #endif
 };
 

@@ -126,6 +126,14 @@ void CBinkMaterialRGBTextureRegenerator::SetSourceImage( uint8_t *SrcImage, int 
 
 void CBinkMaterialRGBTextureRegenerator::RegenerateTextureBits( ITexture *pTexture, IVTFTexture *pVTFTexture, Rect_t *pRect )
 {
+	if ( getenv( "BINK_DEBUG" ) )
+	{
+		static int s_nRegen = 0;
+		if ( ( s_nRegen++ % 24 ) == 0 )
+			fprintf( stderr, "[BINK_DEBUG] RegenerateTextureBits #%d fmt=%d %dx%d src=%dx%d\n", s_nRegen,
+				pVTFTexture ? pVTFTexture->Format() : -1, pVTFTexture ? pVTFTexture->Width() : 0, pVTFTexture ? pVTFTexture->Height() : 0,
+				m_nSourceWidth, m_nSourceHeight );
+	}
 	AssertExit( pVTFTexture != nullptr );
 
 	// Error condition, should only have 1 frame, 1 face, 1 mip level
@@ -646,7 +654,7 @@ bool CBinkMaterial::Update( void )
 			}
 
 			// write the frame data to output file
-			if (m_AVVideoDecCtx->codec->type == AVMEDIA_TYPE_VIDEO)
+			if (m_AVVideoStream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
 			{
 				av_image_copy(m_AVVideoData, m_AVVideoLinesize, (const uint8_t **)(m_AVFrame->data), m_AVFrame->linesize, m_AVPixFormat, m_VideoFrameWidth, m_VideoFrameHeight);
 			}
@@ -672,6 +680,28 @@ bool CBinkMaterial::Update( void )
 			m_AVVideoData[0]+m_VideoFrameWidth*m_VideoFrameHeight+((m_VideoFrameWidth+1)/2)*((m_VideoFrameHeight+1)/2),
 			m_VideoFrameWidth, (m_VideoFrameWidth+1)/2, m_RGBData, m_VideoFrameWidth*3, YCBCR_601
 		);
+
+	if ( getenv( "BINK_DEBUG" ) )
+	{
+		static int s_nFrame = 0;
+		if ( ( s_nFrame++ % 24 ) == 0 )
+		{
+			int nNonZero = 0, nSamples = 0;
+			const int nTotal = m_VideoFrameWidth * m_VideoFrameHeight * 3;
+			for ( int i = 0; i < nTotal; i += 997 )
+			{
+				nSamples++;
+				if ( m_RGBData[i] ) nNonZero++;
+			}
+			const int nCenter = ( m_VideoFrameHeight / 2 ) * m_VideoFrameWidth * 3 + ( m_VideoFrameWidth / 2 ) * 3;
+			fprintf( stderr, "[BINK_DEBUG] frame=%d pixfmt=%s rgb_nonzero=%d/%d centerRGB=%d,%d,%d U0=%d V0=%d Ycenter=%d\n",
+				s_nFrame, av_get_pix_fmt_name( m_AVPixFormat ), nNonZero, nSamples,
+				m_RGBData[nCenter], m_RGBData[nCenter+1], m_RGBData[nCenter+2],
+				m_AVVideoData[0][m_VideoFrameWidth*m_VideoFrameHeight],
+				m_AVVideoData[0][m_VideoFrameWidth*m_VideoFrameHeight + ((m_VideoFrameWidth+1)/2)*((m_VideoFrameHeight+1)/2)],
+				m_AVVideoData[0][(m_VideoFrameHeight/2)*m_AVVideoLinesize[0] + m_VideoFrameWidth/2] );
+		}
+	}
 
 	m_Texture->Download();
 

@@ -14,11 +14,13 @@
 #include "tier1/KeyValues.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialsystem.h"
+#include "materialsystem/imaterialvar.h"
 #include "materialsystem/MaterialSystemUtil.h"
 #include "materialsystem/itexture.h"
 #include "vtf/vtf.h"
 #include "pixelwriter.h"
 #include "tier2/tier2.h"
+#include "tier0/threadtools.h"
 #include "platform.h"
 
 
@@ -37,11 +39,11 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CBinkVideoSubSystem, IVideoSubSystem, VIDEO_S
 // ===========================================================================
 VideoFileExtensionInfo_t s_BinkExtensions[] = 
 {
-	{ ".bik", VideoSystem::BINK,  VideoSystemFeature::PLAY_VIDEO_FILE_IN_MATERIAL },
+	{ ".bik", VideoSystem::BINK,  VideoSystemFeature::PLAY_VIDEO_FILE_FULL_SCREEN | VideoSystemFeature::PLAY_VIDEO_FILE_IN_MATERIAL },
 };
 
 const int s_BinkExtensionCount = ARRAYSIZE( s_BinkExtensions );
-const VideoSystemFeature_t	CBinkVideoSubSystem::DEFAULT_FEATURE_SET = VideoSystemFeature::PLAY_VIDEO_FILE_IN_MATERIAL;
+const VideoSystemFeature_t	CBinkVideoSubSystem::DEFAULT_FEATURE_SET = VideoSystemFeature::PLAY_VIDEO_FILE_FULL_SCREEN | VideoSystemFeature::PLAY_VIDEO_FILE_IN_MATERIAL;
 
 // ===========================================================================
 // CBinkVideoSubSystem class
@@ -216,7 +218,186 @@ VideoSystemFeature_t CBinkVideoSubSystem::GetSupportedFileExtensionFeatures( int
 // ===========================================================================
 VideoResult_t CBinkVideoSubSystem::PlayVideoFileFullScreen( const char *filename, void *mainWindow, int windowWidth, int windowHeight, int desktopWidth, int desktopHeight, bool windowed, float forcedMinTime, VideoPlaybackFlags_t playbackFlags )
 {
-    return SetResult( VideoResult::FEATURE_NOT_AVAILABLE );
+	// Unlike the QuickTime subsystem (which renders through a native GWorld
+	// port), Bink has no native-window playback path here: we drive the
+	// existing CBinkMaterial (procedural texture/material) machinery and
+	// draw it as a fullscreen screen-space quad through the material
+	// system, presenting with SwapBuffers() -- the same pattern the engine
+	// uses for its loading/background screens (sys_getmodes.cpp).
+	// mainWindow is therefore unused; desktop* are only a size fallback.
+	(void)mainWindow;
+
+	if ( !IS_NOT_EMPTY( filename ) )
+	{
+		return SetResult( VideoResult::BAD_INPUT_PARAMETERS );
+	}
+	if ( materials == nullptr || m_pCommonServices == nullptr )
+	{
+		return SetResult( VideoResult::SYSTEM_NOT_AVAILABLE );
+	}
+	if ( !m_bBinkInitialized )
+	{
+		SetupBink();
+	}
+	if ( m_CurrentStatus != VideoSystemStatus::OK )
+	{
+		return SetResult( VideoResult::SYSTEM_NOT_AVAILABLE );
+	}
+
+	const int displayWidth = ( windowWidth > 0 ) ? windowWidth : desktopWidth;
+	const int displayHeight = ( windowHeight > 0 ) ? windowHeight : desktopHeight;
+	if ( displayWidth <= 0 || displayHeight <= 0 )
+	{
+		return SetResult( VideoResult::BAD_INPUT_PARAMETERS );
+	}
+
+	const bool bLoopVideo = BITFLAGS_SET( playbackFlags, VideoPlaybackFlags::LOOP_VIDEO );
+
+	// CBinkMaterial::Init() auto-starts playback unless DONT_AUTO_START_VIDEO
+	// is set; fullscreen playback wants auto-start, so clear that one flag.
+	const VideoPlaybackFlags_t materialFlags = playbackFlags & ~VideoPlaybackFlags::DONT_AUTO_START_VIDEO;
+
+	IVideoMaterial *pVideoMaterial = CreateVideoMaterial( "video_fullscreen", filename, materialFlags );
+	if ( pVideoMaterial == nullptr )
+	{
+		return GetLastResult();
+	}
+	pVideoMaterial->SetLooping( bLoopVideo );
+
+	// Keyboard/message pumping + forcedMinTime handling (ESC/SPACE/RETURN
+	// abort/pause per playbackFlags; forcedMinTime is honoured by the
+	// common services when FORCE_MIN_PLAY_TIME is set, exactly as in the
+	// QuickTime fullscreen path). On Linux this pumps the SDL launcher
+	// message loop, which is where ESC-skip comes from.
+	if ( SetResult( m_pCommonServices->InitFullScreenPlaybackInputHandler( playbackFlags, forcedMinTime, windowed ) ) != VideoResult::SUCCESS )
+	{
+		const VideoResult_t result = GetLastResult();
+		DestroyVideoMaterial( pVideoMaterial );
+		return result;
+	}
+
+	bool bPaused = false;
+	bool bAbort = false;
+	VideoResult_t result = VideoResult::SUCCESS;
+
+	// Outer loop exists only so LOOP_VIDEO can be honoured by recreating
+	// the material: CBinkMaterial itself stops for good at EOF.
+	while ( !bAbort )
+	{
+		IMaterial *pMaterial = pVideoMaterial->GetMaterial();
+		int videoWidth = 0, videoHeight = 0;
+		pVideoMaterial->GetVideoImageSize( &videoWidth, &videoHeight );
+		if ( pMaterial == nullptr || videoWidth <= 0 || videoHeight <= 0 )
+		{
+			result = VideoResult::VIDEO_ERROR_OCCURED;
+			break;
+		}
+
+		// The procedural texture may be padded to a power of two; recover
+		// its real dimensions from the texcoord range for the quad fixup.
+		float flMaxU = 1.0f, flMaxV = 1.0f;
+		pVideoMaterial->GetVideoTexCoordRange( &flMaxU, &flMaxV );
+		int nTexWidth = ( flMaxU > 0.0f ) ? (int)( videoWidth / flMaxU + 0.5f ) : videoWidth;
+		int nTexHeight = ( flMaxV > 0.0f ) ? (int)( videoHeight / flMaxV + 0.5f ) : videoHeight;
+		if ( nTexWidth < videoWidth ) nTexWidth = videoWidth;
+		if ( nTexHeight < videoHeight ) nTexHeight = videoHeight;
+
+		// Destination rect: common-services sizing honours FILL_WINDOW /
+		// LOCK_ASPECT_RATIO / CENTER_VIDEO_IN_WINDOW; fall back to filling
+		// the display if it declines (e.g. implausibly small video).
+		int nOutWidth = displayWidth, nOutHeight = displayHeight, nXOffset = 0, nYOffset = 0;
+		if ( !m_pCommonServices->CalculateVideoDimensions( videoWidth, videoHeight, displayWidth, displayHeight, playbackFlags, &nOutWidth, &nOutHeight, &nXOffset, &nYOffset ) )
+		{
+			nOutWidth = displayWidth;
+			nOutHeight = displayHeight;
+			nXOffset = 0;
+			nYOffset = 0;
+		}
+
+		while ( !bAbort && pVideoMaterial->IsVideoPlaying() && !pVideoMaterial->IsFinishedPlaying() )
+		{
+			bool bAbortEvent = false, bPauseEvent = false, bQuitEvent = false;
+			if ( m_pCommonServices->ProcessFullScreenInput( bAbortEvent, bPauseEvent, bQuitEvent ) )
+			{
+				if ( bAbortEvent || bQuitEvent )
+				{
+					bAbort = true;
+					break;
+				}
+				if ( bPauseEvent )
+				{
+					bPaused = !bPaused;
+					pVideoMaterial->SetPaused( bPaused );
+				}
+			}
+
+			if ( !bPaused && !pVideoMaterial->Update() )
+			{
+				break;	// EOF: Update() has stopped the material
+			}
+
+			{
+				if ( getenv( "BINK_DEBUG" ) )
+				{
+					static int s_nDbg = 0;
+					if ( s_nDbg == 0 && pMaterial )
+					{
+						bool bFound = false;
+						IMaterialVar *pVar = pMaterial->FindVar( "$basetexture", &bFound, false );
+						ITexture *pTex = ( bFound && pVar ) ? pVar->GetTextureValue() : nullptr;
+						fprintf( stderr, "[BINK_DEBUG] basetexture found=%d %s -> %s (%dx%d fmt=%d)\n", (int)bFound,
+							pVar ? pVar->GetName() : "(null)", pTex ? pTex->GetName() : "(null)",
+							pTex ? pTex->GetActualWidth() : 0, pTex ? pTex->GetActualHeight() : 0,
+							pTex ? (int)pTex->GetImageFormat() : -1 );
+					}
+					if ( ( s_nDbg++ % 48 ) == 0 )
+						fprintf( stderr, "[BINK_DEBUG] draw mat=%s rect=%d,%d %dx%d tex=%dx%d disp=%dx%d\n",
+							pMaterial ? pMaterial->GetName() : "(null)", nXOffset, nYOffset, nOutWidth, nOutHeight, nTexWidth, nTexHeight, displayWidth, displayHeight );
+				}
+				CMatRenderContextPtr pRenderContext( materials );
+				pRenderContext->Viewport( 0, 0, displayWidth, displayHeight );
+				pRenderContext->DepthRange( 0, 1 );
+				// Tone mapping scale defaults to 0 before the gamemode is set up;
+				// without this the frame is multiplied to black (same reason
+				// DrawStartupGraphic sets it explicitly).
+				pRenderContext->SetToneMappingScaleLinear( Vector( 1, 1, 1 ) );
+				pRenderContext->ClearColor3ub( 0, 0, 0 );
+				pRenderContext->ClearBuffers( true, true, true );
+				pRenderContext->DrawScreenSpaceRectangle( pMaterial,
+					nXOffset, nYOffset, nOutWidth, nOutHeight,
+					0.0f, 0.0f, (float)( videoWidth - 1 ), (float)( videoHeight - 1 ),
+					nTexWidth, nTexHeight );
+				pRenderContext->Flush( true );
+				materials->SwapBuffers();
+			}
+
+			ThreadSleep( bPaused ? 5 : 1 );
+		}
+
+		if ( bAbort || !bLoopVideo )
+		{
+			break;
+		}
+
+		// Loop: destroy and recreate the material and play it again.
+		DestroyVideoMaterial( pVideoMaterial );
+		pVideoMaterial = CreateVideoMaterial( "video_fullscreen", filename, materialFlags );
+		if ( pVideoMaterial == nullptr )
+		{
+			result = GetLastResult();
+			break;
+		}
+		pVideoMaterial->SetLooping( bLoopVideo );
+		bPaused = false;
+	}
+
+	m_pCommonServices->TerminateFullScreenPlaybackInputHandler();
+	if ( pVideoMaterial != nullptr )
+	{
+		DestroyVideoMaterial( pVideoMaterial );
+	}
+
+	return SetResult( result );
 }
 
 

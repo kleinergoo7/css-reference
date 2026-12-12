@@ -1910,7 +1910,7 @@ bool CMatSystemSurface::AddCustomFontFile( const char *fontName, const char *fon
 #elif defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)
 
 	int size;
-	if ( CMatSystemSurface::FontDataHelper( fontName, size, fontFileName ) )
+	if ( CMatSystemSurface::FontDataHelper( fontName, size, fontFileName, true, 0, false ) )
 		return true;
 	return false;
 
@@ -1938,7 +1938,19 @@ static void RemoveSpaces( CUtlString &str )
 	*dst = 0;
 }
 
-void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, const char *fontFileName )
+static CUtlString MakeFontDataKey( const char *pchFontName, int weight, bool italic )
+{
+	// Replace spaces and dashes with removed characters, then append the
+	// composite (name|weight|italic) discriminator.
+	CUtlString strFontName( pchFontName ? pchFontName : "" );
+	RemoveSpaces( strFontName );
+
+	char szKey[1024];
+	Q_snprintf( szKey, sizeof( szKey ), "%s|%d|%d", strFontName.Get(), weight, italic ? 1 : 0 );
+	return CUtlString( szKey );
+}
+
+void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, const char *fontFileName, bool bRegister, int weight, bool italic )
 {
 	size = 0;
 
@@ -1948,7 +1960,8 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 
 		// Just load the font data, decrypt in memory and register for this process
 		CUtlBuffer buf;
-		if ( !g_pFullFileSystem->ReadFile( fontFileName, NULL, buf ) )
+		if ( !g_pFullFileSystem->ReadFile( fontFileName, "GAME", buf ) &&
+			!g_pFullFileSystem->ReadFile( fontFileName, "PLATFORM", buf ) )
 		{
 			Msg( "Failed to load custom font file '%s'\n", fontFileName );
 			return NULL;
@@ -1957,7 +1970,7 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 		FT_Face face;
 		const FT_Error error = FT_New_Memory_Face( FontManager().GetFontLibraryHandle(), (FT_Byte *)buf.Base(), buf.TellPut(), 0, &face );
 
-		if ( error  ) 
+		if ( error  )
 		{
 			// FT_Err_Unknown_File_Format, etc.
 			Msg( "ERROR %d: UNABLE TO LOAD FONT FILE %s\n", error, fontFileName );
@@ -1974,15 +1987,26 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 			}
 		}
 
-		// Replace spaces and dashes with underscores.
-		CUtlString strFontName( pchFontName );
-		RemoveSpaces( strFontName );
+		if ( bRegister && pchFontName && pchFontName[ 0 ] )
+		{
+			char szLocalPath[MAX_PATH];
+			szLocalPath[ 0 ] = '\0';
+			g_pFullFileSystem->GetLocalCopy( fontFileName );
+			const char *pszLocalPath = g_pFullFileSystem->GetLocalPath( fontFileName, szLocalPath, sizeof( szLocalPath ) );
+			FcConfig *pFcConfig = FontManager().GetFcConfig();
+			if ( !pszLocalPath || !pFcConfig || !FcConfigAppFontAddFile( pFcConfig, pszLocalPath ) )
+			{
+				Log( "[CMatSystemSurface] FcConfigAppFontAddFile failed for %s\n", fontFileName );
+			}
+		}
 
 		font_entry entry;
 		entry.size = buf.TellPut();
+		entry.weight = weight;
+		entry.italic = italic;
 		entry.data = malloc( entry.size );
 		memcpy( entry.data, buf.Base(), entry.size );
-		m_FontData.Insert( strFontName.Get(), entry );
+		m_FontData.Insert( MakeFontDataKey( pchFontName, weight, italic ).Get(), entry );
 
 		FT_Done_Face( face );
 
@@ -1991,11 +2015,10 @@ void *CMatSystemSurface::FontDataHelper( const char *pchFontName, int &size, con
 	}
 	else
 	{
-		// Replace spaces and dashes with underscores.
-		CUtlString strFontName( pchFontName );
-		RemoveSpaces( strFontName );
+		if ( !pchFontName )
+			return NULL;
 
-		int iIndex = m_FontData.Find( strFontName.Get() );
+		int iIndex = m_FontData.Find( MakeFontDataKey( pchFontName, weight, italic ).Get() );
 		if ( iIndex != m_FontData.InvalidIndex() )
 		{
 			size = m_FontData[ iIndex ].size;

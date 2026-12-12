@@ -44,7 +44,7 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
-ConVar cl_vote_ui_active_after_voting( "cl_vote_ui_active_after_voting", "0" );
+ConVar cl_vote_ui_active_after_voting( "cl_vote_ui_active_after_voting", "1" );
 ConVar cl_vote_ui_show_notification( "cl_vote_ui_show_notification", "0" );
 
 #ifdef TF_CLIENT_DLL

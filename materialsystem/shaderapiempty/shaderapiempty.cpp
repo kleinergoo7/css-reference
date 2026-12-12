@@ -576,6 +576,7 @@ public:
 	virtual void GetSceneFogColor( unsigned char *rgb );
 	virtual MaterialFogMode_t GetSceneFogMode( );
 	virtual int GetPixelFogCombo( );
+	virtual int GetPixelFogCombo1( bool bSupportsRadial );
 
 	void SetHeightClipZ( float z ); 
 	void SetHeightClipMode( enum MaterialHeightClipMode_t heightClipMode ); 
@@ -2548,6 +2549,11 @@ MaterialFogMode_t CShaderAPIEmpty::GetSceneFogMode( )
 }
 
 int CShaderAPIEmpty::GetPixelFogCombo( )
+{
+	return 0;
+}
+
+int CShaderAPIEmpty::GetPixelFogCombo1( bool bSupportsRadial )
 {
 	return 0;
 }

@@ -20,7 +20,8 @@
 #ifdef POSIX
 #include <ft2build.h>
 #include FT_FREETYPE_H
-typedef void *(*FontDataHelper)( const char *pchFontName, int &size, const char *fontFileName );
+#include <fontconfig/fontconfig.h>
+typedef void *(*FontDataHelper)( const char *pchFontName, int &size, const char *fontFileName, bool bRegister, int weight, bool italic );
 #endif
 
 #ifdef CreateFont
@@ -74,6 +75,8 @@ public:
 #ifdef POSIX
 	FT_Library GetFontLibraryHandle() { return library; }
 	void SetFontDataHelper( FontDataHelper helper ) { m_pFontDataHelper = helper; }
+	FcConfig *GetFcConfig() { EnsureFontConfigInit(); return m_pFcConfig; }
+	void EnsureFontConfigInit();
 #endif
 
 #if defined( _X360 )
@@ -97,8 +100,10 @@ private:
 	CUtlVector<font_t *> m_Win32Fonts;
 
 #ifdef POSIX
-	FT_Library library; 
+	FT_Library library;
 	FontDataHelper m_pFontDataHelper;
+	FcConfig *m_pFcConfig;
+	bool m_bFcInitDone;
 #endif
 	char m_szLanguage[64];
 	IFileSystem		*m_pFileSystem;
