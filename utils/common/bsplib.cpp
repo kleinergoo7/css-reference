@@ -268,6 +268,25 @@ BEGIN_BYTESWAP_DATADESC( dareaportal_t )
 	DEFINE_FIELD( planenum, FIELD_INTEGER ),
 END_BYTESWAP_DATADESC()
 
+BEGIN_BYTESWAP_DATADESC( dworldlight_version0_t )
+	DEFINE_FIELD( origin, FIELD_VECTOR ),
+	DEFINE_FIELD( intensity, FIELD_VECTOR ),
+	DEFINE_FIELD( normal, FIELD_VECTOR ),
+	DEFINE_FIELD( cluster, FIELD_INTEGER ),
+	DEFINE_FIELD( type, FIELD_INTEGER ),	// enumeration
+	DEFINE_FIELD( style, FIELD_INTEGER ),
+	DEFINE_FIELD( stopdot, FIELD_FLOAT ),
+	DEFINE_FIELD( stopdot2, FIELD_FLOAT ),
+	DEFINE_FIELD( exponent, FIELD_FLOAT ),
+	DEFINE_FIELD( radius, FIELD_FLOAT ),
+	DEFINE_FIELD( constant_attn, FIELD_FLOAT ),
+	DEFINE_FIELD( linear_attn, FIELD_FLOAT ),
+	DEFINE_FIELD( quadratic_attn, FIELD_FLOAT ),
+	DEFINE_FIELD( flags, FIELD_INTEGER ),
+	DEFINE_FIELD( texinfo, FIELD_INTEGER ),
+	DEFINE_FIELD( owner, FIELD_INTEGER ),
+END_BYTESWAP_DATADESC()
+
 BEGIN_BYTESWAP_DATADESC( dworldlight_t )
 	DEFINE_FIELD( origin, FIELD_VECTOR ),
 	DEFINE_FIELD( intensity, FIELD_VECTOR ),
@@ -1838,7 +1857,9 @@ void ValidateLump( int lump, int length, int size, int forceVersion )
 		Error( "ValidateLump: odd size for lump %d", lump );
 	}
 
-	if ( forceVersion >= 0 && forceVersion != g_pBSPHeader->lumps[lump].version )
+	// An absent lump (length 0) has no meaningful version field; only
+	// validate the version when the lump actually carries data.
+	if ( length > 0 && forceVersion >= 0 && forceVersion != g_pBSPHeader->lumps[lump].version )
 	{
 		Error( "ValidateLump: old version for lump %d in map!", lump );
 	}
@@ -2184,7 +2205,15 @@ void OpenBSPFile( const char *filename )
 	Lumps_Init();
 
 	// load the file header
-	LoadFile( filename, (void **)&g_pBSPHeader );
+	int nFileLength = LoadFile( filename, (void **)&g_pBSPHeader );
+
+	// ValidateHeader reads ident/version/mapRevision unconditionally; a
+	// sub-header file (or a failed open, length 0) must error out before
+	// any header access instead of reading past the length+1 allocation.
+	if ( nFileLength < (int)sizeof( dheader_t ) )
+	{
+		Error( "%s is truncated (length %d, expected at least %d for a BSP header)", filename, nFileLength, (int)sizeof( dheader_t ) );
+	}
 
 	if ( g_bSwapOnLoad )
 	{
@@ -2209,6 +2238,64 @@ void CloseBSPFile( void )
 //-----------------------------------------------------------------------------
 //	LoadBSPFile
 //-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+// Purpose: Load a worldlights lump, converting version-0 elements
+// (dworldlight_version0_t, 88 bytes, no shadow_cast_offset) to the
+// current dworldlight_t (100 bytes). Retail maps ship version 0 lumps;
+// the previous unconditional CopyLump failed ValidateLump's odd-size
+// check (length % 100 != 0) and aborted the load. Dispatch mirrors
+// LoadLeafs' version-0 conversion.
+//-----------------------------------------------------------------------------
+static int LoadWorldLights( int lump, dworldlight_t *dest )
+{
+	switch ( LumpVersion( lump ) )
+	{
+	case 0:
+		{
+			g_Lumps.bLumpParsed[lump] = true;
+			int length = g_pBSPHeader->lumps[lump].filelen;
+			int size = sizeof( dworldlight_version0_t );
+			if ( length % size )
+			{
+				Error( "odd size for worldlights lump %d\n", lump );
+			}
+			int count = length / size;
+
+			dworldlight_version0_t *pSrc = (dworldlight_version0_t *)( (byte*)g_pBSPHeader + g_pBSPHeader->lumps[lump].fileofs );
+			for ( int i = 0; i < count; i++ )
+			{
+				if ( g_bSwapOnLoad )
+				{
+					g_Swap.SwapFieldsToTargetEndian( pSrc );
+				}
+				dworldlight_t &dst = dest[i];
+				dst.origin = pSrc->origin;
+				dst.intensity = pSrc->intensity;
+				dst.normal = pSrc->normal;
+				dst.shadow_cast_offset.Init( 0, 0, 0 ); // added in v1; zero = no offset
+				dst.cluster = pSrc->cluster;
+				dst.type = pSrc->type;
+				dst.style = pSrc->style;
+				dst.stopdot = pSrc->stopdot;
+				dst.stopdot2 = pSrc->stopdot2;
+				dst.exponent = pSrc->exponent;
+				dst.radius = pSrc->radius;
+				dst.constant_attn = pSrc->constant_attn;
+				dst.linear_attn = pSrc->linear_attn;
+				dst.quadratic_attn = pSrc->quadratic_attn;
+				dst.flags = pSrc->flags;
+				dst.texinfo = pSrc->texinfo;
+				dst.owner = pSrc->owner;
+				pSrc++;
+			}
+			return count;
+		}
+
+	default:
+		return CopyLump( lump, dest );
+	}
+}
+
 void LoadBSPFile( const char *filename )
 {
 	OpenBSPFile( filename );
@@ -2255,8 +2342,8 @@ void LoadBSPFile( const char *filename )
 	LoadLeafAmbientLighting( numleafs );
 
 	CopyLump( FIELD_CHARACTER, LUMP_ENTITIES, dentdata );
-	numworldlightsLDR = CopyLump( LUMP_WORLDLIGHTS, dworldlightsLDR );
-	numworldlightsHDR = CopyLump( LUMP_WORLDLIGHTS_HDR, dworldlightsHDR );
+	numworldlightsLDR = LoadWorldLights( LUMP_WORLDLIGHTS, dworldlightsLDR );
+	numworldlightsHDR = LoadWorldLights( LUMP_WORLDLIGHTS_HDR, dworldlightsHDR );
 	
 	numleafwaterdata = CopyLump( LUMP_LEAFWATERDATA, dleafwaterdata );
 	g_PhysCollideSize = CopyVariableLump<byte>( FIELD_CHARACTER, LUMP_PHYSCOLLIDE, (void**)&g_pPhysCollide );
