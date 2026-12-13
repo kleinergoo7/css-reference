@@ -576,6 +576,14 @@ public:
 
 	virtual void FogMaxDensity( float flMaxDensity ) = 0;
 
+	// Retail-only slots 185/186 (verified 2026-12-13 by decompilation of
+	// retail shaderapidx9.so): bool setter/getter pair on one member byte
+	// immediately following the fog-density state. Method NAMES are
+	// unrecoverable from binary evidence (no strings/VProf in bodies);
+	// these names are placeholders indexing the retail slots.
+	virtual void SetBoolFlag185( bool bValue ) = 0;
+	virtual bool GetBoolFlag185() = 0;
+
 	// Create a multi-frame texture (equivalent to calling "CreateTexture" multiple times, but more efficient)
 	virtual void CreateTextures( 
 		ShaderAPITextureHandle_t *pHandles,

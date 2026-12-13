@@ -266,6 +266,7 @@ struct DynamicState_t
 	float			m_FogEnd;
 	float			m_FogZ;
 	float			m_FogMaxDensity;
+	bool			m_bBoolFlag185;	// retail slots 185/186 backing byte (retail this+0x16b0)
 
 	float			m_HeightClipZ;
 	MaterialHeightClipMode_t m_HeightClipMode;	
@@ -953,6 +954,8 @@ public:
 	void FogStart( float fStart );
 	void FogEnd( float fEnd );
 	void FogMaxDensity( float flMaxDensity );
+	void SetBoolFlag185( bool bValue );
+	bool GetBoolFlag185();
 	void SetFogZ( float fogZ );
 	void GetFogDistances( float *fStart, float *fEnd, float *fFogZ );
 
@@ -3478,6 +3481,7 @@ void CShaderAPIDx8::ResetRenderState( bool bFullReset )
 	m_DynamicState.m_FogStart = -1;
 	m_DynamicState.m_FogEnd = -1;
 	m_DynamicState.m_FogMaxDensity = -1.0f;
+	m_DynamicState.m_bBoolFlag185 = false;
 	m_DynamicState.m_FogZ = 0.0f;
 
 	SetSupportedRenderState( D3DRS_FOGCOLOR, m_DynamicState.m_FogColor );
@@ -6178,6 +6182,23 @@ void CShaderAPIDx8::FogMaxDensity( float flMaxDensity )
 		UpdateVertexShaderFogParams();
 		m_DynamicState.m_FogMaxDensity = flMaxDensity;
 	}
+}
+
+// Retail slots 185/186 (shaderapidx9.so @0x2e5c0/@0x2c220): bool pair on
+// DynamicState member following m_FogMaxDensity. Setter flushes buffered
+// primitives only on change (retail body has no LOCK_SHADERAPI).
+void CShaderAPIDx8::SetBoolFlag185( bool bValue )
+{
+	if ( bValue != m_DynamicState.m_bBoolFlag185 )
+	{
+		FlushBufferedPrimitives();
+		m_DynamicState.m_bBoolFlag185 = bValue;
+	}
+}
+
+bool CShaderAPIDx8::GetBoolFlag185()
+{
+	return m_DynamicState.m_bBoolFlag185;
 }
 
 void CShaderAPIDx8::GetFogDistances( float *fStart, float *fEnd, float *fFogZ )

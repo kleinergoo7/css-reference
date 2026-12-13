@@ -565,6 +565,8 @@ public:
 	void FogEnd( float fEnd );
 	void SetFogZ( float fogZ );
 	void FogMaxDensity( float flMaxDensity );
+	void SetBoolFlag185( bool bValue );
+	bool GetBoolFlag185();
 	void GetFogDistances( float *fStart, float *fEnd, float *fFogZ );
 	void FogColor3f( float r, float g, float b );
 	void FogColor3fv( float const* rgb );
@@ -2523,6 +2525,15 @@ void CShaderAPIEmpty::SetFogZ( float fogZ )
 	
 void CShaderAPIEmpty::FogMaxDensity( float flMaxDensity )
 {
+}
+
+void CShaderAPIEmpty::SetBoolFlag185( bool bValue )
+{
+}
+
+bool CShaderAPIEmpty::GetBoolFlag185()
+{
+	return false;
 }
 
 void CShaderAPIEmpty::GetFogDistances( float *fStart, float *fEnd, float *fFogZ )
