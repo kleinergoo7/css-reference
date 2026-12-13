@@ -20,9 +20,10 @@
 // Verified residuals (2026-12-13 disasm pass): access() mode is F_OK
 // (esi=0) at both resolver callsites; DBG branch is
 // strcasestr(envValue, path) + fprintf(path, envValue) — note the
-// reversed haystack order vs intuition. Debug-only gap: retail also
-// emits Lowered/Matched/Unmatched/Descend DBG traces not ported here
-// (observable only under DBG_PATHMATCH; formats unrecovered).
+// reversed haystack order vs intuition. All 7 DBG_PATHMATCH traces
+// (Lowered/Matched/Unmatched/Breaking + 3 Descend traces) ported
+// with retail formats/guards; placement of Lowered inferred from
+// control flow (formats/args register-verified).
 
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
@@ -101,14 +102,28 @@ const char *PathMatch_GetDebugPattern()
 	return s_pDbgPathMatch;
 }
 
+bool PathMatch_GetDebugEnabled()
+{
+	return PathMatch_GetDebugPattern() != NULL;
+}
+
 //-----------------------------------------------------------------------------
 // Recursive per-component case correction. Returns true when the path
 // (with rewritten component spelling) is considered matched.
 //-----------------------------------------------------------------------------
 bool DescendCaseMatch( char *buf, size_t offset, bool writable, int depth )
 {
-	// Find end of the component starting at offset.
-	char *slash = strchr( buf + offset, '/' );
+	if ( PathMatch_GetDebugEnabled() )
+	{
+		fprintf( stderr, "(%zu) Descend: %s, (%s), %s\n", (size_t)depth, buf, buf + offset, writable ? "true" : "false " );
+	}
+
+	// Retail offset semantics: offset points at the '/' preceding the
+	// component (or 0 at depth 0); component starts just past it.
+	const size_t compOff = ( buf[offset] == '/' ) ? offset + 1 : offset;
+
+	// Find end of the component starting at compOff.
+	char *slash = strchr( buf + compOff, '/' );
 	const bool bLast = ( slash == NULL );
 	const size_t end = bLast ? strlen( buf ) : (size_t)( slash - buf );
 
@@ -129,7 +144,7 @@ bool DescendCaseMatch( char *buf, size_t offset, bool writable, int depth )
 	{
 		if ( bLast )
 			return true;
-		if ( DescendCaseMatch( buf, end + 1, writable, depth + 1 ) )
+		if ( DescendCaseMatch( buf, end, writable, depth + 1 ) )
 			return true;
 		// Fall through to case correction of this component.
 	}
@@ -137,13 +152,13 @@ bool DescendCaseMatch( char *buf, size_t offset, bool writable, int depth )
 	// Parent directory whose listing may contain a case-variant spelling.
 	char parentBuf[512];
 	const char *pParent;
-	if ( offset == 0 )
+	if ( compOff == 0 )
 	{
 		pParent = ( buf[0] == '/' ) ? "/" : ".";
 	}
 	else
 	{
-		size_t nParent = offset - 1; // strip trailing '/'
+		size_t nParent = compOff - 1; // strip trailing '/'
 		if ( nParent >= sizeof( parentBuf ) )
 			nParent = sizeof( parentBuf ) - 1;
 		memcpy( parentBuf, buf, nParent );
@@ -158,7 +173,7 @@ bool DescendCaseMatch( char *buf, size_t offset, bool writable, int depth )
 		savedSlash = *slash;
 		*slash = '\0';
 	}
-	const char *pWanted = buf + offset;
+	const char *pWanted = buf + compOff;
 
 	DIR *pDir = opendir( pParent );
 	bool bMatched = false;
@@ -167,15 +182,23 @@ bool DescendCaseMatch( char *buf, size_t offset, bool writable, int depth )
 		struct dirent *pEntry;
 		while ( ( pEntry = readdir( pDir ) ) != NULL )
 		{
+			if ( PathMatch_GetDebugEnabled() )
+			{
+				fprintf( stderr, "\t(%zu) comparing %s with %s\n", (size_t)depth, pEntry->d_name, pWanted );
+			}
 			if ( strcasecmp( pEntry->d_name, pWanted ) == 0 && strcmp( pEntry->d_name, pWanted ) != 0 )
 			{
 				// Same length (case-insensitive equality): rewrite in place.
-				memcpy( buf + offset, pEntry->d_name, strlen( pEntry->d_name ) );
+				memcpy( buf + compOff, pEntry->d_name, strlen( pEntry->d_name ) );
 				bMatched = true;
 				break;
 			}
 		}
 		closedir( pDir );
+	}
+	if ( PathMatch_GetDebugEnabled() && !bMatched && !bLast )
+	{
+		fprintf( stderr, "(%zu) readdir failed to find '%s' in '%s'\n", (size_t)depth, pWanted, buf );
 	}
 	if ( slash )
 	{
@@ -186,7 +209,7 @@ bool DescendCaseMatch( char *buf, size_t offset, bool writable, int depth )
 	{
 		if ( bLast )
 			return true;
-		return DescendCaseMatch( buf, end + 1, writable, depth + 1 );
+		return DescendCaseMatch( buf, end, writable, depth + 1 );
 	}
 
 	// Nonexistent final component counts as matched only when writable.
@@ -231,6 +254,10 @@ int ResolvePath( const char *path, const char **out, bool writable, char *buf, s
 
 	if ( access( copy, F_OK ) == 0 )
 	{
+		if ( PathMatch_GetDebugEnabled() )
+		{
+			fprintf( stderr, "Lowered '%s' -> '%s'\n", path, copy );
+		}
 		*out = copy;
 		return 1;
 	}
@@ -256,10 +283,18 @@ int ResolvePath( const char *path, const char **out, bool writable, char *buf, s
 
 	if ( DescendCaseMatch( copy, 0, writable, 0 ) )
 	{
+		if ( PathMatch_GetDebugEnabled() )
+		{
+			fprintf( stderr, "Matched '%s' -> '%s'\n", path, copy );
+		}
 		*out = copy;
 		return 2;
 	}
 
+	if ( PathMatch_GetDebugEnabled() )
+	{
+		fprintf( stderr, "Unmatched %s\n", path );
+	}
 	return 3;
 }
 
