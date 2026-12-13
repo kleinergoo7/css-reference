@@ -78,7 +78,7 @@ class CDataCacheSection : public IDataCacheSection
 {
 public:
 	CDataCacheSection( CDataCache *pSharedCache, IDataCacheClient *pClient, const char *pszName );
-	~CDataCacheSection();
+	virtual ~CDataCacheSection();	// retail vtable slots 30/31 (D1/D0) precede OnAdd/DoFind/OnRemove hooks
 
 	IDataCache *GetSharedCache();
 	IDataCacheClient *GetClient()	{ return m_pClient; }
