@@ -16,7 +16,9 @@ HaltonSequenceGenerator_t::HaltonSequenceGenerator_t(int b)
 
 float HaltonSequenceGenerator_t::GetElement(int elem)
 {
-	int tmpseed=seed;
+	// Use the requested element index (was the member seed, which made
+	// GetElement(n) ignore n and NextValue() skip phi(1)).
+	int tmpseed=elem;
 	float ret=0.0;
 	float base_inv=1.0/fbase;
 	while(tmpseed)

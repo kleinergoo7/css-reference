@@ -233,7 +233,12 @@ public:
 			return INVALID_MEMHANDLE;
 		}
 
-		unsigned short iNext = m_memoryLists.Next( FromHandle( hPrev ) );
+		unsigned short iPrev = FromHandle( hPrev );
+		if ( iPrev == m_memoryLists.InvalidIndex() )
+		{
+			return INVALID_MEMHANDLE; // stale/bogus handle: Next(InvalidIndex) read out of bounds
+		}
+		unsigned short iNext = m_memoryLists.Next( iPrev );
 		if ( iNext == m_memoryLists.InvalidIndex() ) 
 		{
 			return INVALID_MEMHANDLE;
@@ -274,7 +279,11 @@ inline unsigned short CDataManagerBase::FromHandle( memhandle_t handle )
 	unsigned short serial = fullWord>>16;
 	unsigned short index = fullWord & 0xFFFF;
 	index--;
-	if ( m_memoryLists.IsValidIndex(index) && m_memoryLists[index].serial == serial )
+	// pStore==NULL additionally rejects FREE pool slots (freed elements sit
+	// in the free list with bumped serials, so validity+serial alone let a
+	// stale/fabricated handle resolve to a free element and splice it
+	// into the LRU/lock lists).
+	if ( m_memoryLists.IsValidIndex(index) && m_memoryLists[index].pStore != NULL && m_memoryLists[index].serial == serial )
 		return index;
 	return m_memoryLists.InvalidIndex();
 }

@@ -186,11 +186,14 @@ void *CDataManagerBase::LockResourceReturnCount( int *pCount, memhandle_t handle
 			m_memoryLists.LinkToTail( m_lockList, memoryIndex );
 		}
 		Assert(m_memoryLists[memoryIndex].lockCount != (unsigned short)-1);
-		*pCount = ++m_memoryLists[memoryIndex].lockCount;
+		int nCount = ++m_memoryLists[memoryIndex].lockCount;
+		if ( pCount )
+			*pCount = nCount; // NULL pCount tolerated (was a null-store crash)
 		return m_memoryLists[memoryIndex].pStore;
 	}
 
-	*pCount = 0;
+	if ( pCount )
+		*pCount = 0;
 	return NULL;
 }
 
