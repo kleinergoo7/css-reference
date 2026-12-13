@@ -12,7 +12,9 @@
 #endif
 
 // The current network protocol version.  Changing this makes clients and servers incompatible
-#define PROTOCOL_VERSION    25
+// Retail CS:S reports 24 (direct differential vs retail engine.so
+// GetProtocolVersion, synth_retaildiff 2026-12-13); harness was 25.
+#define PROTOCOL_VERSION    24
 
 #define DEMO_BACKWARDCOMPATABILITY
 
