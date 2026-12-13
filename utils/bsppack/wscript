@@ -1,0 +1,70 @@
+#! /usr/bin/env python
+# encoding: utf-8
+
+from waflib import Utils
+import os
+
+top = '.'
+PROJECT_NAME = 'bsppack'
+
+def options(opt):
+	# stub
+	return
+
+def configure(conf):
+	return
+
+def build(bld):
+	# Source list mirrors bsppack.vpc (+ POSIX linux_support.cpp).
+	# LZMA encoder sources (utils/lzma) are compiled in-tree instead of
+	# the VPC's $LIBCOMMON/lzma import library.
+	source = [
+		'../common/bsplib.cpp',
+		'bsppack.cpp',
+		'../common/cmdlib.cpp',
+		'../../public/filesystem_helpers.cpp',
+		'../../public/filesystem_init.cpp',
+		'../common/filesystem_tools.cpp',
+		'../../public/lumpfiles.cpp',
+		'../common/scriplib.cpp',
+		'../../public/zip_utils.cpp',
+	]
+
+	if bld.env.DEST_OS != 'win32':
+		source += ['../../filesystem/linux_support.cpp']
+
+	includes = [
+		'.',
+		'../common',
+		'../../public',
+		'../../public/tier0',
+		'../../public/tier1',
+		'../../common',
+		'../../common/lzma',
+		'../../mathlib',
+	]
+
+	defines = [
+		'BSPPACK_EXPORTS',
+		'ZIP_SUPPORT_LZMA_ENCODE',
+	]
+
+	libs = ['tier0','tier1','tier2','vstdlib','mathlib','lzma']
+
+	if bld.env.DEST_OS == 'android':
+		libs += ['ANDROID_SUPPORT']
+
+	install_path = bld.env.LIBDIR
+
+	bld.shlib(
+		source   = source,
+		target   = PROJECT_NAME,
+		name     = PROJECT_NAME,
+		features = 'c cxx',
+		includes = includes,
+		defines  = defines,
+		use      = libs,
+		install_path = install_path,
+		subsystem = bld.env.MSVC_SUBSYSTEM,
+		idx      = bld.get_taskgen_count()
+	)
