@@ -719,40 +719,20 @@ void CNetGraphPanel::DrawTextFields( int graphvalue, int x, int y, int w, netban
 	// Move rolling average
 	m_Framerate = FRAMERATE_AVG_FRAC * m_Framerate + ( 1.0 - FRAMERATE_AVG_FRAC ) * gpGlobals->absoluteframetime;
 
-	if ( m_Framerate <= 0.0f )
-		m_Framerate = 1.0f;
-
-	static float flFpsPerSecTime = gpGlobals->realtime;
-	static int iFpsTotal		 = 1;
-	static int iCountFpsAverage	 = 1;
-	static int iFpsPerSec		 = 1;
-
-	int iFps = ( int )( 1.0f / m_Framerate );
-
-	if ( flFpsPerSecTime <= gpGlobals->realtime )
-	{
-		flFpsPerSecTime	 = gpGlobals->realtime + 1.0f;
-		iFpsPerSec		 = iFpsTotal / iCountFpsAverage;
-		iFpsTotal		 = iFps;
-		iCountFpsAverage = 1;
-	}
-	else
-	{
-		iFpsTotal += iFps;
-		iCountFpsAverage++;
-	}
-
 	// Print it out
 	y -= m_nNetGraphHeight;
 
 	int saveY = y;
+
+	if ( m_Framerate <= 0.0f )
+		m_Framerate = 1.0f;
 
 	if ( engine->IsPlayingDemo() )
 		m_AvgLatency = 0.0f;
 
 	int textTall = surface()->GetFontTall( font );
 
-	Q_snprintf( sz, sizeof( sz ), "fps: %i/s (%i)   ping: %i ms", iFpsPerSec, iFps, (int)(m_AvgLatency*1000.0f) );
+	Q_snprintf( sz, sizeof( sz ), "fps:%4i   ping: %i ms", (int)(1.0f / m_Framerate), (int)(m_AvgLatency*1000.0f) );
 
 	g_pMatSystemSurface->DrawColoredText( font, x, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, "%s", sz );
 
@@ -832,28 +812,31 @@ void CNetGraphPanel::DrawTextFields( int graphvalue, int x, int y, int w, netban
 		g_pMatSystemSurface->DrawColoredText( font, x, y, GRAPH_RED, GRAPH_GREEN, GRAPH_BLUE, 255, "%s", sz );
 
 		y += textTall;
+
+		if ( graphvalue > 3 )
+		{
+			Q_snprintf( sz, sizeof( sz ), "sv  : %5.1f   var: %4.2f msec", m_flServerFramerate, m_flServerFramerateStdDeviation * 1000.0f );
+
+			int servercolor[ 3 ] = { (int)GRAPH_RED, (int)GRAPH_GREEN, (int)GRAPH_BLUE };
+
+			if ( m_flServerFramerate < 10.0f )
+			{
+				servercolor[ 0 ] = 255;
+				servercolor[ 1 ] = 31;
+				servercolor[ 2 ] = 31;
+			}
+			else if ( m_flServerFramerate < 20.0f )
+			{
+				servercolor[ 0 ] = 255;
+				servercolor[ 1 ] = 255;
+				servercolor[ 2 ] = 0;
+			}
+
+			g_pMatSystemSurface->DrawColoredText( font, x, y, servercolor[ 0 ], servercolor[ 1 ], servercolor[ 2 ], 255, "%s", sz );
+
+			y += textTall;
+		}
 	}
-
-	Q_snprintf( sz, sizeof( sz ), "sv  : %5.1f   var: %4.2f msec", m_flServerFramerate, m_flServerFramerateStdDeviation * 1000.0f );
-
-	int servercolor[ 3 ] = { (int)GRAPH_RED, (int)GRAPH_GREEN, (int)GRAPH_BLUE };
-
-	if ( m_flServerFramerate < 10.0f )
-	{
-		servercolor[ 0 ] = 255;
-		servercolor[ 1 ] = 31;
-		servercolor[ 2 ] = 31;
-	}
-	else if ( m_flServerFramerate < 20.0f )
-	{
-		servercolor[ 0 ] = 255;
-		servercolor[ 1 ] = 255;
-		servercolor[ 2 ] = 0;
-	}
-
-	g_pMatSystemSurface->DrawColoredText( font, x, y, servercolor[ 0 ], servercolor[ 1 ], servercolor[ 2 ], 255, "%s", sz );
-
-	y += textTall;
 
 	// Draw legend
 	if ( graphvalue >= 3 )

@@ -2398,15 +2398,46 @@ bool KeyValues::LoadFromBuffer( char const *resourceName, const char *pBuffer, I
 	CUtlBuffer buf( pBuffer, nLen, CUtlBuffer::READ_ONLY | CUtlBuffer::TEXT_BUFFER );
 
 	// Translate Unicode files into UTF-8 before proceeding
+	char *pUTF8Buf = NULL;
 	if ( nLen > 2 && (uint8)pBuffer[0] == 0xFF && (uint8)pBuffer[1] == 0xFE )
 	{
-		int nUTF8Len = V_UnicodeToUTF8( (wchar_t*)(pBuffer+2), NULL, 0 );
-		char *pUTF8Buf = new char[nUTF8Len];
-		V_UnicodeToUTF8( (wchar_t*)(pBuffer+2), pUTF8Buf, nUTF8Len );
+		// pBuffer holds UTF-16LE code units. wchar_t is 4 bytes on POSIX, so
+		// decode uint16 units (combining surrogate pairs) into wide chars first.
+		// The buffer is double-NUL terminated (see LoadFromFile), so scan to
+		// the wide NUL terminator like the wchar_t-based Windows code path.
+		const uint16 *p16 = (const uint16 *)( pBuffer + 2 );
+		int nWideCap = 0;
+		while ( p16[nWideCap] != 0 )
+			nWideCap++;
+		wchar_t *pWideBuf = new wchar_t[ nWideCap + 1 ];
+		int nWideLen = 0;
+		for ( int i = 0; i < nWideCap; i++ )
+		{
+			uint32 c = p16[i];
+			if ( c >= 0xD800 && c <= 0xDBFF && i + 1 < nWideCap )
+			{
+				uint32 c2 = p16[i + 1];
+				if ( c2 >= 0xDC00 && c2 <= 0xDFFF )
+				{
+					c = 0x10000 + ( ( c - 0xD800 ) << 10 ) + ( c2 - 0xDC00 );
+					i++;
+				}
+			}
+			pWideBuf[ nWideLen++ ] = (wchar_t)c;
+		}
+		pWideBuf[ nWideLen ] = 0;
+
+		int nUTF8Len = V_UnicodeToUTF8( pWideBuf, NULL, 0 );
+		pUTF8Buf = new char[nUTF8Len];
+		V_UnicodeToUTF8( pWideBuf, pUTF8Buf, nUTF8Len );
+		delete[] pWideBuf;
 		buf.AssumeMemory( pUTF8Buf, nUTF8Len, nUTF8Len, CUtlBuffer::READ_ONLY | CUtlBuffer::TEXT_BUFFER );
 	}
 
 	bool retVal = LoadFromBuffer( resourceName, buf, pFileSystem, pPathID );
+
+	if ( pUTF8Buf )
+		delete[] pUTF8Buf;
 
 	COM_TimestampedLog("KeyValues::LoadFromBuffer(%s%s%s): End", pPathID ? pPathID : "", pPathID && resourceName ? "/" : "", resourceName ? resourceName : "");
 
