@@ -7,6 +7,8 @@
 #include "replayserver.h"
 #include "vgui/ILocalize.h"
 #include "server.h"
+#include "filesystem.h"	// g_pFullFileSystem
+#include "KeyValues.h"		// modinfo ReplayRequired fallback (retail engine.so @0x57ddb0)
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -132,7 +134,27 @@ bool Replay_IsSupportedModAndPlatform()
 		if ( !Q_stricmp( COM_GetModDirectory(), pCurGame ) )
 			return true;
 	}
-	return false;
+
+	// Retail fallback (engine.so @0x57ddb0, rz-ghidra reconstruction):
+	// for mods outside the supported list, answer is cached once from
+	// gameinfo.txt "modinfo"->"ReplayRequired" (default false). Guard
+	// byte is set before the load, so a failed load caches false.
+	// Retail passes the full-filesystem global unguarded (pre-init
+	// standalone dlopen segfaults identically in LoadFromFile); the
+	// harness KeyValues::LoadFromFile has the same unguarded shape.
+	static bool bReplayRequiredChecked = false;
+	static bool bReplayRequired = false;
+	if ( !bReplayRequiredChecked )
+	{
+		bReplayRequiredChecked = true;
+		KeyValues *pModInfo = new KeyValues( "modinfo" );
+		if ( pModInfo->LoadFromFile( g_pFullFileSystem, "gameinfo.txt" ) )
+		{
+			bReplayRequired = pModInfo->GetBool( "ReplayRequired", false, NULL );
+		}
+		pModInfo->deleteThis();
+	}
+	return bReplayRequired;
 }
 
 //----------------------------------------------------------------------------------------
