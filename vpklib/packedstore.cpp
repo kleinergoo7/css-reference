@@ -115,40 +115,72 @@ public:
 };
 
 
-static int SkipFile( char const * &pData )					// returns highest file index
+// Bounded tree walkers: every advance is checked against pEnd (one past
+// the directory buffer) so a malformed unterminated tree stops cleanly
+// instead of reading past the allocation (previously heap-overflow in
+// strlen). Well-formed trees walk identically.
+static int SkipFile( char const * &pData, char const *pEnd )	// returns highest file index
 {
 	int nHighestChunkIndex = -1;
-	pData += 1 + V_strlen( pData );
+	char const *pNul = ( pData < pEnd ) ? (char const *)memchr( pData, 0, pEnd - pData ) : NULL;
+	if ( !pNul )
+	{
+		pData = pEnd;
+		return nHighestChunkIndex;
+	}
+	pData = pNul + 1;								// skip filename
+	if ( pEnd - pData < (int)( sizeof( uint32 ) + sizeof( uint16 ) ) )
+	{
+		pData = pEnd;
+		return nHighestChunkIndex;
+	}
 	pData += sizeof( uint32 );
 
 	uint16 nMetaDataSize;
 	Q_memcpy( &nMetaDataSize, pData, sizeof( uint16 ) );
 
 	pData += sizeof( uint16 );
-	while ( Q_memcmp( pData, &packedfileindex_end, sizeof( packedfileindex_end ) ) != 0 )
+	while ( pEnd - pData >= (int)sizeof( packedfileindex_end ) &&
+		Q_memcmp( pData, &packedfileindex_end, sizeof( packedfileindex_end ) ) != 0 )
 	{
+		if ( pEnd - pData < (int)sizeof( CFilePartDescr ) )
+		{
+			pData = pEnd;
+			return nHighestChunkIndex;
+		}
 		int nIdx = reinterpret_cast<CFilePartDescr const *>(pData)->m_nFileNumber;
 
 		if ( nIdx != VPKFILENUMBER_EMBEDDED_IN_DIR_FILE )
 			nHighestChunkIndex = MAX( nHighestChunkIndex, nIdx  );
 		pData += sizeof( CFilePartDescr );
 	}
+	if ( pData >= pEnd )
+		return nHighestChunkIndex;
 	pData += sizeof( PackFileIndex_t );
 	pData += nMetaDataSize;
+	if ( pData > pEnd )
+		pData = pEnd;
 	return nHighestChunkIndex;
 }
 
-static inline int SkipAllFilesInDir( char const * & pData )
+static inline int SkipAllFilesInDir( char const * & pData, char const *pEnd )
 {
 	int nHighestChunkIndex = -1;
-	pData += 1 + strlen( pData );					// skip dir name
-	// now, march through all the files
-	while( *pData )									// until we're out of files to look at
+	char const *pNul = ( pData < pEnd ) ? (char const *)memchr( pData, 0, pEnd - pData ) : NULL;
+	if ( !pNul )
 	{
-		int nSkipIndex = SkipFile( pData );
+		pData = pEnd;
+		return nHighestChunkIndex;
+	}
+	pData = pNul + 1;								// skip dir name
+	// now, march through all the files
+	while( pData < pEnd && *pData )				// until we're out of files to look at
+	{
+		int nSkipIndex = SkipFile( pData, pEnd );
 		nHighestChunkIndex = MAX( nHighestChunkIndex, nSkipIndex );
 	}
-	pData++;												// skip end marker
+	if ( pData < pEnd )
+		pData++;											// skip end marker
 	return nHighestChunkIndex;
 }
 
@@ -173,10 +205,16 @@ CFileHeaderFixedData *CPackedStore::FindFileEntry( char const *pDirname, char co
 			// we found the right directory. now, sequential search. data is heavily packed, so
 			// this is a little awkward. See fileformat.txt
 			char const *pData = pDir->m_Name;
-			pData += 1 + strlen( pData );					// skip dir name
+			char const *pEnd = reinterpret_cast< char const *>( DirectoryData() ) + m_DirectoryData.Count();
+			char const *pNul = ( pData < pEnd ) ? (char const *)memchr( pData, 0, pEnd - pData ) : NULL;
+			if ( !pNul )
+				return NULL;
+			pData = pNul + 1;									// skip dir name
 			// now, march through all the files
-			while( *pData )									// until we're out of files to look at
+			while( pData < pEnd && *pData )					// until we're out of files to look at
 			{
+				if ( !memchr( pData, 0, pEnd - pData ) )
+					break;
 				if ( !V_strcmp( pData, pBaseName ) )		// found it?
 				{
 					if ( pNameBaseOut )
@@ -185,7 +223,7 @@ CFileHeaderFixedData *CPackedStore::FindFileEntry( char const *pDirname, char co
 					return ( CFileHeaderFixedData * )( pData + 1 + V_strlen( pData ) ); // return header
 				}
 				// this isn't it - skip over it
-				SkipFile( pData );
+				SkipFile( pData, pEnd );
 			}
 		}
 	}
@@ -216,6 +254,8 @@ void CPackedStore::Init( void )
 	m_pszFullPathName[0] = 0;
 	memset( m_pExtensionData, 0, sizeof( m_pExtensionData ) );
 	m_nDirectoryDataSize = 0;
+	m_nDirHeaderSize = sizeof( VPKDirHeader_t );
+	m_nEmbeddedChunkSize = 0;
 	m_nWriteChunkSize = k_nVPKDefaultChunkSize;
 
 	m_nSizeOfSignedData = 0;
@@ -232,26 +272,36 @@ void CPackedStore::BuildHashTables( void )
 		m_pExtensionData[i].Purge();
 	}
 	char const *pData = reinterpret_cast< char const *>( DirectoryData() );
-	while( *pData )
+	char const *pEnd = pData + m_DirectoryData.Count();
+	while( pData < pEnd && *pData )
 	{
+		char const *pNul = (char const *)memchr( pData, 0, pEnd - pData );
+		if ( !pNul )
+			break;
 		// for each extension
 		int nExtensionHash = HashString( pData ) % PACKEDFILE_EXT_HASH_SIZE;
 		CFileExtensionData *pNewExt = new CFileExtensionData;
 		pNewExt->m_Name = pData;
 		m_pExtensionData[nExtensionHash].AddToHead( pNewExt );
 		// now, iterate over all directories associated with this extension
-		pData += 1 + strlen( pData );
-		while( *pData )
+		pData = pNul + 1;
+		while( pData < pEnd && *pData )
 		{
+			if ( !memchr( pData, 0, pEnd - pData ) )
+			{
+				pData = pEnd;
+				break;
+			}
 			int nDirHash = HashString( pData ) % PACKEDFILE_DIR_HASH_SIZE;
 			CFileDirectoryData *pNewDir = new CFileDirectoryData;
 			pNewDir->m_Name = pData;
 			pNewExt->m_pDirectoryHashTable[nDirHash].AddToHead( pNewDir );
-			int nDirChunk = SkipAllFilesInDir( pData );
+			int nDirChunk = SkipAllFilesInDir( pData, pEnd );
 			m_nHighestChunkFileIndex = MAX( m_nHighestChunkFileIndex, nDirChunk );
 		}
 		// step past \0
-		pData++;
+		if ( pData < pEnd )
+			pData++;
 	}
 }
 
@@ -315,6 +365,7 @@ CPackedStore::CPackedStore( char const *pFileBasename, char *pszFName, IBaseFile
 				if ( dirHeader.m_nVersion == VPK_PREVIOUS_VERSION ) 
 				{
 					// fill in the fields of the new header.
+					m_nDirHeaderSize = sizeof( VPKDirHeaderOld_t );
 					dirHeader.m_nEmbeddedChunkSize = dirFile.Size() - dirHeader.m_nDirectorySize - sizeof( VPKDirHeaderOld_t );
 					dirHeader.m_nChunkHashesSize = 0;
 					dirHeader.m_nSelfHashesSize = 0;
@@ -340,7 +391,45 @@ CPackedStore::CPackedStore( char const *pFileBasename, char *pszFName, IBaseFile
 			}
 			uint32 nSizeOfHeader = dirFile.Tell();
 			int nSize = dirHeader.m_nDirectorySize;
-			m_nDirectoryDataSize = dirHeader.m_nDirectorySize;
+			// Validate section sizes against the actual file before allocating:
+			// a corrupt header (e.g. directorySize=0x7FFFFFFF) must not drive
+			// a giant allocation/read. Clamp everything to what the file holds.
+			{
+				int nFileSize = (int)dirFile.Size();
+				int nAvail = MAX( 0, nFileSize - (int)nSizeOfHeader );
+				if ( nSize < 0 || nSize > nAvail )
+				{
+					Error( "Invalid VPK directory size %d in %s (file size %d)", nSize, pFileBasename, nFileSize );
+					nSize = MAX( 0, MIN( nSize, nAvail ) );
+					dirHeader.m_nEmbeddedChunkSize = 0;
+					dirHeader.m_nChunkHashesSize = 0;
+					dirHeader.m_nSelfHashesSize = 0;
+					dirHeader.m_nSignatureSize = 0;
+				}
+				if ( dirHeader.m_nEmbeddedChunkSize < 0 || dirHeader.m_nEmbeddedChunkSize > MAX( 0, nAvail - nSize ) )
+				{
+					Error( "Invalid VPK embedded chunk size %d in %s", dirHeader.m_nEmbeddedChunkSize, pFileBasename );
+					dirHeader.m_nEmbeddedChunkSize = 0;
+					dirHeader.m_nChunkHashesSize = 0;
+					dirHeader.m_nSelfHashesSize = 0;
+					dirHeader.m_nSignatureSize = 0;
+				}
+				if ( dirHeader.m_nChunkHashesSize < 0 || dirHeader.m_nChunkHashesSize > MAX( 0, nAvail - nSize - dirHeader.m_nEmbeddedChunkSize ) )
+				{
+					Error( "Invalid VPK chunk hash size %d in %s", dirHeader.m_nChunkHashesSize, pFileBasename );
+					dirHeader.m_nChunkHashesSize = 0;
+					dirHeader.m_nSelfHashesSize = 0;
+					dirHeader.m_nSignatureSize = 0;
+				}
+				if ( dirHeader.m_nSelfHashesSize < 0 || dirHeader.m_nSelfHashesSize > MAX( 0, nAvail - nSize - dirHeader.m_nEmbeddedChunkSize - dirHeader.m_nChunkHashesSize ) )
+				{
+					Error( "Invalid VPK self hash size %d in %s", dirHeader.m_nSelfHashesSize, pFileBasename );
+					dirHeader.m_nSelfHashesSize = 0;
+					dirHeader.m_nSignatureSize = 0;
+				}
+			}
+			m_nDirectoryDataSize = nSize;
+			m_nEmbeddedChunkSize = dirHeader.m_nEmbeddedChunkSize;
 			m_DirectoryData.SetCount( nSize );
 			dirFile.MustRead( DirectoryData(), nSize );
 			// now, if we are opening for write, read the entire contents of the embedded data chunk in the dir into ram
@@ -370,6 +459,15 @@ CPackedStore::CPackedStore( char const *pFileBasename, char *pszFName, IBaseFile
 						nRemainingSize -= nReadSize;
 					}
 				}
+			}
+			else if ( bNewFileFormat && dirHeader.m_nEmbeddedChunkSize > 0 )
+			{
+				// Read-only open: skip over the embedded data section so the
+				// chunk-hash/self-hash sections are read at their real offsets
+				// (previously they were read shifted by the embedded bytes,
+				// breaking BTestDirectoryHash/BTestMasterChunkHash on any
+				// pack with embeddedSize > 0; retail packs have 0).
+				dirFile.Seek( dirFile.Tell() + dirHeader.m_nEmbeddedChunkSize );
 			}
 			int cbVecHashes = dirHeader.m_nChunkHashesSize;
 			int ctHashes = cbVecHashes/sizeof(m_vecChunkHashFraction[0]);
@@ -834,10 +932,27 @@ CPackedStoreReadCache::CPackedStoreReadCache( IBaseFileSystem *pFS ):m_treeCache
 	m_pFileTracker = NULL;
 }
 
+CPackedStoreReadCache::~CPackedStoreReadCache()
+{
+	// Free every cached 1MB buffer (previously leaked: stores that served
+	// chunk reads leaked up to 64MB over their lifetime).
+	for ( int i = m_treeCachedVPKRead.FirstInorder(); m_treeCachedVPKRead.IsValidIndex( i ); i = m_treeCachedVPKRead.NextInorder( i ) )
+	{
+		CachedVPKRead_t &cachedVPKRead = m_treeCachedVPKRead[i];
+		if ( cachedVPKRead.m_pubBuffer )
+		{
+			free( cachedVPKRead.m_pubBuffer );
+			cachedVPKRead.m_pubBuffer = NULL;
+		}
+	}
+}
+
 // check if the read request can be satisfied from the read cache we have in 1MB chunks
 bool CPackedStoreReadCache::BCanSatisfyFromReadCache( uint8 *pOutData, CPackedStoreFileHandle &handle, FileHandleTracker_t &fHandle, int nDesiredPos, int nNumBytes, int &nRead )
 {
 	nRead = 0;
+	if ( nDesiredPos < 0 || nNumBytes < 0 )
+		return false; // corrupt offsets must never reach the fraction arithmetic below
 	int nFileFraction = nDesiredPos & k_nCacheBufferMask;
 	int nOffset = nDesiredPos - nFileFraction;
 	int cubReadChunk = nOffset + nNumBytes;
@@ -1061,13 +1176,11 @@ bool CPackedStoreReadCache::BCanSatisfyFromReadCacheInternal( uint8 *pOutData, C
 	nRead = 0;
 
 	// Can we read at least one byte?
-	Assert( cachedVPKRead.m_nFileFraction <= nDesiredPos );
 	int nBufferEnd = cachedVPKRead.m_cubBuffer + cachedVPKRead.m_nFileFraction;
-	if ( cachedVPKRead.m_pubBuffer != NULL && nBufferEnd > nDesiredPos )
+	int nOffset = nDesiredPos - cachedVPKRead.m_nFileFraction;
+	if ( cachedVPKRead.m_pubBuffer != NULL && nBufferEnd > nDesiredPos && nOffset >= 0 && nOffset < cachedVPKRead.m_cubBuffer )
 	{
 		nRead = Min( nBufferEnd - nDesiredPos, nNumBytes );
-		int nOffset = nDesiredPos - cachedVPKRead.m_nFileFraction;
-		Assert( nOffset >= 0 );
 		memcpy( pOutData, (uint8 *)&cachedVPKRead.m_pubBuffer[nOffset], nRead );
 		m_cubReadFromCache += nRead;
 		m_cReadFromCache ++;
@@ -1183,7 +1296,46 @@ int CPackedStore::ReadData( CPackedStoreFileHandle &handle, void *pOutData, int 
 			if ( handle.m_nFileNumber == VPKFILENUMBER_EMBEDDED_IN_DIR_FILE )
 			{
 				// for file data in the directory header, all offsets are relative to the size of the dir header.
-				nDesiredPos += m_nDirectoryDataSize + sizeof( VPKDirHeader_t );
+				// v1 headers are 12 bytes, v2 are 28 (m_nDirHeaderSize).
+				nDesiredPos += m_nDirectoryDataSize + m_nDirHeaderSize;
+			}
+
+			// Bounds-check the desired position against the physical file
+			// before any cache/direct read: a corrupt part offset (e.g.
+			// 0xFFFFFFF0) previously drove out-of-bounds memmove/reads.
+			if ( nDesiredPos < 0 )
+			{
+				fHandle.m_Mutex.Unlock();
+				return nRet;
+			}
+			{
+				int nBound = -1;
+				if ( handle.m_nFileNumber == VPKFILENUMBER_EMBEDDED_IN_DIR_FILE )
+				{
+					nBound = m_nDirHeaderSize + m_nDirectoryDataSize + m_nEmbeddedChunkSize;
+				}
+#ifndef IS_WINDOWS_PC
+				else if ( fHandle.m_hFileHandle != FILESYSTEM_INVALID_HANDLE )
+				{
+					nBound = (int)m_pFileSystem->Size( fHandle.m_hFileHandle );
+				}
+#endif
+				if ( nBound >= 0 )
+				{
+					if ( nDesiredPos < 0 || nDesiredPos >= nBound )
+					{
+						nNumBytes = 0;
+					}
+					else if ( nDesiredPos + nNumBytes > nBound )
+					{
+						nNumBytes = nBound - nDesiredPos;
+					}
+				}
+			}
+			if ( nNumBytes <= 0 )
+			{
+				fHandle.m_Mutex.Unlock();
+				return nRet;
 			}
 
 			if ( m_PackedStoreReadCache.BCanSatisfyFromReadCache( (uint8 *)pOutData, handle, fHandle, nDesiredPos, nNumBytes, nRead ) )
@@ -1729,27 +1881,46 @@ int CPackedStore::GetFileList( const char *pWildCard, CUtlStringList &outFilenam
 	}
 
 	char const *pData = reinterpret_cast< char const *>( DirectoryData() );
-	while( *pData )
+	char const *pEndWalk = pData + m_DirectoryData.Count();
+	while( pData < pEndWalk && *pData )
 	{
 		// for each extension
 		char pszCurExtension[MAX_PATH];
-		if ( pData[0] != ' ' )
-			sprintf( pszCurExtension, ".%s", pData );
-		else
-			pszCurExtension[0] = 0;
+		{
+			char const *pNul = (char const *)memchr( pData, 0, pEndWalk - pData );
+			if ( !pNul )
+				break;
+			if ( pData[0] != ' ' )
+				V_snprintf( pszCurExtension, sizeof( pszCurExtension ), ".%s", pData );
+			else
+				pszCurExtension[0] = 0;
+			pData = pNul + 1;
+		}
 		// now, iterate over all directories associated with this extension
-		pData += 1 + strlen( pData );
-		while( *pData )
+		while( pData < pEndWalk && *pData )
 		{
 			char pszCurDir[MAX_PATH];
-			if ( pData[0] != ' ' )
-				sprintf( pszCurDir, "%s/", pData );
-			else
-				pszCurDir[0] = 0;
-			pData += 1 + strlen( pData );					// skip dir name
-			// now, march through all the files
-			while( *pData )									// until we're out of files to look at
 			{
+				char const *pNul = (char const *)memchr( pData, 0, pEndWalk - pData );
+				if ( !pNul )
+				{
+					pData = pEndWalk;
+					break;
+				}
+				if ( pData[0] != ' ' )
+					V_snprintf( pszCurDir, sizeof( pszCurDir ), "%s/", pData );
+				else
+					pszCurDir[0] = 0;
+				pData = pNul + 1;					// skip dir name
+			}
+			// now, march through all the files
+			while( pData < pEndWalk && *pData )									// until we're out of files to look at
+			{
+				if ( !memchr( pData, 0, pEndWalk - pData ) )
+				{
+					pData = pEndWalk;
+					break;
+				}
 				char pszFNameOut[MAX_PATH*2];
 				if ( bFormattedOutput )
 				{
@@ -1769,7 +1940,7 @@ int CPackedStore::GetFileList( const char *pWildCard, CUtlStringList &outFilenam
  					V_strncat( pszFNameOut, pData, sizeof( pszFNameOut ) );
  					V_strncat( pszFNameOut, pszCurExtension, sizeof( pszFNameOut ) );
 				}
-				SkipFile( pData );
+				SkipFile( pData, pEndWalk );
 
 				bool matches = true;
 

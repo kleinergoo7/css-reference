@@ -1109,7 +1109,11 @@ bool ConVar::SetCompetitiveMode( bool bCompetitive )
 
 	ConVar* var = m_pParent;
 
-	var->m_bCompetitiveRestrictions = true;
+	// Honor the parameter: false disables competitive restrictions (the
+	// unconditional =true here ignored bCompetitive entirely).
+	var->m_bCompetitiveRestrictions = bCompetitive;
+	if ( !bCompetitive )
+		return true;
 	float fDefaultAsFloat = 0.0f;
 
 	bool bRequiresClamp = ( var->m_bHasCompMin && var->m_fCompMinVal > var->m_fValue )

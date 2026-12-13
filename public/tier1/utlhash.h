@@ -618,6 +618,10 @@ template<class Data, class HashFuncs> inline UtlHashFastHandle_t CUtlHashFast<Da
 {
 	// Get a new element from the pool.
 	intp iHashData = m_aDataPool.Alloc( true );
+	// Fresh multilist nodes carry InvalidIndex links, which IsInList would
+	// misread as "already linked" (corrupting m_ElementCount via
+	// LinkBefore's preliminary Unlink). Mark explicitly not-in-list first.
+	m_aDataPool.MarkAllocatedNotInList( iHashData );
 	HashFastData_t *pHashData = &m_aDataPool[iHashData];
 	if ( !pHashData )
 		return InvalidHandle();
@@ -660,8 +664,17 @@ template<class Data, class HashFuncs> inline void CUtlHashFast<Data,HashFuncs>::
 //-----------------------------------------------------------------------------
 template<class Data, class HashFuncs> inline void CUtlHashFast<Data,HashFuncs>::RemoveAll( void )
 {
+	// Restore the bucket array to its Init state (all InvalidIndex).
+	// Plain RemoveAll left a size-0 vector whose stale capacity Find()
+	// then read out-of-bounds, matching ghost pool slots.
+	int nBuckets = m_aBuckets.Count();
 	m_aBuckets.RemoveAll();
 	m_aDataPool.RemoveAll();
+	m_aBuckets.SetSize( nBuckets );
+	for ( int iBucket = 0; iBucket < nBuckets; ++iBucket )
+	{
+		m_aBuckets[iBucket] = m_aDataPool.InvalidIndex();
+	}
 }
 
 //-----------------------------------------------------------------------------

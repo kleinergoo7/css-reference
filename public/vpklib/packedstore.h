@@ -87,7 +87,8 @@ public:
 		switch( nWhence )
 		{
 			case SEEK_CUR:
-				nOffset = m_nFileOffset + nOffset ;
+				// POSIX: relative to the current position, not the chunk start.
+				nOffset = m_nCurrentFileOffset + nOffset ;
 				break;
 
 			case SEEK_END:
@@ -227,6 +228,7 @@ class CPackedStoreReadCache
 {
 public:
 	CPackedStoreReadCache( IBaseFileSystem *pFS );
+	~CPackedStoreReadCache();
 
 	bool ReadCacheLine( FileHandleTracker_t &fHandle, CachedVPKRead_t &cachedVPKRead );
 	bool BCanSatisfyFromReadCache( uint8 *pOutData, CPackedStoreFileHandle &handle, FileHandleTracker_t &fHandle, int nDesiredPos, int nNumBytes, int &nRead );
@@ -387,6 +389,8 @@ private:
 	char m_pszFileBaseName[MAX_PATH];
 	char m_pszFullPathName[MAX_PATH];
 	int m_nDirectoryDataSize;
+	int m_nDirHeaderSize;		// 28 for v2, 12 for v1 (embedded offsets are relative to this)
+	int m_nEmbeddedChunkSize;	// size of the embedded-data section after the tree
 	int m_nWriteChunkSize;
 	bool m_bUseDirFile;
 

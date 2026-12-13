@@ -121,6 +121,18 @@ public:
 	I		Alloc( bool multilist = false );
 	void	Free( I elem );
 
+	// Marks an allocated element as not-in-any-list using the self-link
+	// marker Unlink leaves behind (Previous==Next==elem), so IsInList
+	// reports false. For multilist pools (e.g. CUtlHashFast buckets) whose
+	// Alloc(true) leaves InvalidIndex links that IsInList would otherwise
+	// misread as "linked", causing LinkBefore/LinkAfter's preliminary
+	// Unlink to corrupt the count on every insert.
+	void	MarkAllocatedNotInList( I elem )
+	{
+		InternalElement( elem ).m_Previous = elem;
+		InternalElement( elem ).m_Next = elem;
+	}
+
 	// list modification
 	void	LinkBefore( I before, I elem );
 	void	LinkAfter( I after, I elem );
