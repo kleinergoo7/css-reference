@@ -50,8 +50,10 @@
 #include "replay/ienginereplay.h"
 #include "replay/vgui/replayreminderpanel.h"
 #include "replay/vgui/replaymessagepanel.h"
+#if defined( TF_CLIENT_DLL ) // TF/econ headers absent in CS:S tree; unused by blocks below
 #include "econ/econ_controls.h"
 #include "econ/confirm_dialog.h"
+#endif
 
 extern IClientReplayContext *g_pClientReplayContext;
 extern ConVar replay_rendersetting_renderglow;
@@ -1359,7 +1361,9 @@ void ClientModeShared::DisplayReplayMessage( const char *pLocalizeName, float fl
 		}
 		else
 		{
+#if defined( TF_CLIENT_DLL ) // TF econ confirm_dialog helper, absent in CS:S tree
 			ShowMessageBox( "#Replay_GenericMsgTitle", pLocalizeName, "#GameUI_OK" );
+#endif
 		}
 	}
 	else

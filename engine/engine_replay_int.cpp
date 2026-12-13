@@ -24,8 +24,8 @@
 #include "con_nprint.h"
 #include "net_chan.h"
 #include "download.h"
-#include "audio/public/snd_device.h"
-#include "audio/private/snd_wave_temp.h"
+#include "snd_device.h" // public/engine/audio/ (stale VPC path audio/public/ fixed 2026-12-13)
+#include "snd_wave_temp.h" // engine/audio/ (stale VPC path audio/private/ fixed)
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!

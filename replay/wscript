@@ -111,6 +111,11 @@ def build(bld):
 
 	install_path = bld.env.LIBDIR
 
+	# Upstream (Windows) exports all replay symbols for engine linkage.
+	# In REPLAY_ENABLED variant builds waf's global -fvisibility=hidden
+	# would hide them (only the factory survives, breaking engine link),
+	# so restore default visibility there only; mainline libreplay keeps
+	# factory-only exports as before.
 	bld.shlib(
 		source   = source,
 		target   = PROJECT_NAME,
@@ -118,6 +123,7 @@ def build(bld):
 		features = 'c cxx',
 		includes = includes,
 		defines  = defines,
+		cxxflags = (['-fvisibility=default'] if any('REPLAY_ENABLED' in f for f in bld.env.CXXFLAGS) else []),
 		use      = libs,
 		install_path = install_path,
 		subsystem = bld.env.MSVC_SUBSYSTEM,

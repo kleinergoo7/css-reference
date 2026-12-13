@@ -360,6 +360,13 @@ def build(bld):
 
 	libs = ['ZSTD','tier0','vgui_controls','dmxloader','tier1','tier2','tier3','bitmap','vstdlib','appframework','datamodel','vtf','mathlib','steam_api','matsys_controls','BZ2','SDL2','JPEG','ZLIB','OPENAL','CURL' ]
 
+	# Link libreplay only in REPLAY_ENABLED variant builds
+	# (CXXFLAGS=-DREPLAY_ENABLED): engine replaydemoplayer/host paths
+	# reference its symbols there. Mainline must not gain a DT_NEEDED
+	# on libreplay (no --as-needed in this toolchain).
+	if any('REPLAY_ENABLED' in f for f in bld.env.CXXFLAGS):
+		libs += ['replay']
+
 	if bld.env.USE_DXVK:
 		libs += ['dxvk']
 	if bld.env.DEST_OS == 'android':

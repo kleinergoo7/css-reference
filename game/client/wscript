@@ -80,6 +80,29 @@ def build(bld):
 		libs += ['USER32']
 
 	source += game["sources"] + ['../../public/tier0/memoverride.cpp']
+
+	# TF-coupled replay VGUI/YouTube TUs need tf/vgui, econ/, youtubeapi
+	# headers absent in the CS:S tree; they are empty TUs unless
+	# REPLAY_ENABLED (youtubeapi_key_sdk.cpp is the one exception: not
+	# REPLAY-guarded, but no .vpc lists it and its sole caller is inside
+	# replayyoutubeapi.cpp's REPLAY block). Excluded here and stubbed by
+	# replayui_stub.cpp (REPLAY-gated body; cbase-only TU in mainline). cdll_replay.cpp is also excluded:
+	# it EXPOSEs ClientReplay001, which retail CS:S client.so does not
+	# implement at all (factory census 2026-12-13; replay registration
+	# is engine-mediated only).
+	source = [s for s in source if 'replay/vgui/' not in s and 'replay\\vgui' not in s and 'vgui/replay' not in s and 'vgui\\replay' not in s and 'replayyoutubeapi' not in s and 'cdll_replay.cpp' not in s]
+	# $BUILD_REPLAY-gated VPC TUs (empty unless REPLAY_ENABLED) that the
+	# VPC parser excludes because BUILD_REPLAY is never defined.
+	source += [
+		'replay/vgui/replayui_stub.cpp',
+		'replay/replay_ragdoll.cpp',
+		'replay/replay_screenshot.cpp',
+		'replay/genericclassbased_replay.cpp',
+	]
+	# REPLAY_ENABLED builds reference libreplay symbols from client paths.
+	# Mainline must not gain a DT_NEEDED on libreplay (no --as-needed).
+	if any('REPLAY_ENABLED' in f for f in bld.env.CXXFLAGS):
+		libs += ['replay']
 	includes += game["includes"]
 	defines = game["defines"]
 

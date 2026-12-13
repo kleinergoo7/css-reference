@@ -16,7 +16,9 @@
 #include "vgui_controls/EditablePanel.h"
 #include "vgui_controls/ImagePanel.h"
 #include "vgui_controls/ImageList.h"
+#if defined( TF_CLIENT_DLL )
 #include "tf/vgui/tf_controls.h"
+#endif // TF_CLIENT_DLL (CS:S build uses the stub below)
 #include "replay/replayhandle.h"
 #include "replay/ireplayperformanceeditor.h"
 #include "replay/ireplayperformancecontroller.h"
@@ -46,6 +48,7 @@ enum CameraMode_t
 
 //-----------------------------------------------------------------------------
 
+#if defined( TF_CLIENT_DLL )
 class CReplayPerformanceEditorPanel : public vgui::EditablePanel,
 									  public IReplayPerformanceEditor
 {
@@ -227,6 +230,22 @@ private:
 
 	bool				m_bCurrentTargetNeedsVisibilityUpdate;
 };
+
+#else // !TF_CLIENT_DLL: CS:S has no TF editor UI; stub (all callers null-check).
+class CReplayPerformanceEditorPanel
+{
+public:
+	bool OnEndOfReplayReached() { return false; }
+	void OnInGameMouseWheelEvent( int ) {}
+	void UpdateCameraSelectionPosition( int ) {}
+	void UpdateFreeCamSettings( const SetViewParams_t & ) {}
+	void UpdateTimeScale( float ) {}
+	void HandleUiToggle() {}
+};
+inline CReplayPerformanceEditorPanel *ReplayUI_InitPerformanceEditor( ReplayHandle_t ) { return NULL; }
+inline CReplayPerformanceEditorPanel *ReplayUI_GetPerformanceEditor() { return NULL; }
+inline void ReplayUI_ClosePerformanceEditor() {}
+#endif // TF_CLIENT_DLL
 
 //-----------------------------------------------------------------------------
 

@@ -26,7 +26,9 @@
 #include "c_tf_gamestats.h"
 #endif
 #include "steamworks_gamestats.h"
+#if defined( TF_CLIENT_DLL ) // TF-only header, absent in CS:S tree
 #include "replay_gamestats_shared.h"
+#endif
 
 //----------------------------------------------------------------------------------------
 
@@ -143,7 +145,9 @@ public:
 		}
 
 		// Upload a row to the OGS now that rendering has completed
+#if defined( TF_CLIENT_DLL )
 		GetReplayGameStatsHelper().SW_ReplayStats_WriteRenderDataEnd( RenderParams, bCancelled ? "cancelled" : bSuccess ? "success" : "failed" );
+#endif
 	}
 
 	virtual void InitPerformanceEditor( ReplayHandle_t hReplay )
@@ -172,7 +176,9 @@ public:
 
 	virtual void UploadOgsData( KeyValues *pData, bool bIncludeTimeField )
 	{
+#if defined( TF_CLIENT_DLL )
 		GetReplayGameStatsHelper().UploadError( pData, bIncludeTimeField );
+#endif
 	}
 
 	virtual bool ShouldCompletePendingReplay( IGameEvent *pEvent )
