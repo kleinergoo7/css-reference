@@ -17,9 +17,12 @@
 // __real_* which the static linker resolves to libc (matching
 // retail's zero-__real_ dynsym shape).
 //
-// Bounded unknowns (see PARITY_MATRIX): access() mode arg truncated
-// in decompile (F_OK=0 inferred from Descend); DBG_PATHMATCH fprintf
-// argument order unrecovered (debug-only branch).
+// Verified residuals (2026-12-13 disasm pass): access() mode is F_OK
+// (esi=0) at both resolver callsites; DBG branch is
+// strcasestr(envValue, path) + fprintf(path, envValue) — note the
+// reversed haystack order vs intuition. Debug-only gap: retail also
+// emits Lowered/Matched/Unmatched/Descend DBG traces not ported here
+// (observable only under DBG_PATHMATCH; formats unrecovered).
 
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
@@ -245,9 +248,9 @@ int ResolvePath( const char *path, const char **out, bool writable, char *buf, s
 	}
 
 	const char *pDbg = PathMatch_GetDebugPattern();
-	if ( pDbg && strcasestr( path, pDbg ) )
+	if ( pDbg && strcasestr( pDbg, path ) )
 	{
-		fprintf( stderr, "Breaking '%s' in '%s'\n", path, copy );
+		fprintf( stderr, "Breaking '%s' in '%s'\n", path, pDbg );
 		__asm__ volatile( "int3" );
 	}
 
