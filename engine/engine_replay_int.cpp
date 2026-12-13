@@ -164,6 +164,8 @@ public:
 
 	virtual void ResetReplayRecordBuffer()
 	{
+		if ( !replay )
+			return;	// retail guard (engine.so @0x57d830); harness previously derefed unguarded
 		replay->m_DemoRecorder.m_DemoFile.m_pBuffer->SeekPut( CUtlBuffer::SEEK_HEAD, 0 );
 	}
 
@@ -174,6 +176,8 @@ public:
 
 	virtual demoheader_t *GetReplayDemoHeader()
 	{
+		if ( !replay )
+			return NULL;	// retail guard (engine.so @0x57d5f0); harness previously derefed unguarded
 		return &replay->m_DemoRecorder.m_DemoFile.m_DemoHeader;
 	}
 
