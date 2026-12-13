@@ -1,0 +1,57 @@
+#! /usr/bin/env python
+# encoding: utf-8
+
+from waflib import Utils
+import os
+
+top = '.'
+PROJECT_NAME = 'bugreporter_filequeue'
+
+def options(opt):
+	# stub
+	return
+
+def configure(conf):
+	return
+
+def build(bld):
+	# Source list mirrors bugreporter_filequeue.vpc (single TU).
+	# trktooln.lib is WIN32-only in the VPC; the __wrap_* file-tracking
+	# exports retail libbugreporter_filequeue.so carries come from that
+	# library (no Linux source in this tree) and are not built here.
+	source = [
+		'bugreporter.cpp',
+	]
+
+	includes = [
+		'.',
+		'../common',
+		'../../public',
+		'../../public/tier0',
+		'../../public/tier1',
+		'../../common',
+	]
+
+	defines = [
+		'BUGREPORTER_EXPORTS',
+	]
+
+	libs = ['tier0','tier1','tier2','vstdlib']
+
+	if bld.env.DEST_OS == 'android':
+		libs += ['ANDROID_SUPPORT']
+
+	install_path = bld.env.LIBDIR
+
+	bld.shlib(
+		source   = source,
+		target   = PROJECT_NAME,
+		name     = PROJECT_NAME,
+		features = 'c cxx',
+		includes = includes,
+		defines  = defines,
+		use      = libs,
+		install_path = install_path,
+		subsystem = bld.env.MSVC_SUBSYSTEM,
+		idx      = bld.get_taskgen_count()
+	)

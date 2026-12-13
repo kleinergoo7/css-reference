@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 
 #include "basetypes.h"
+#include "tier0/vcrmode.h"	// VCRHook_LocalTime (was transitively available via PCH in VPC builds)
 
 #include "utlvector.h"
 #include "utlsymbol.h"
