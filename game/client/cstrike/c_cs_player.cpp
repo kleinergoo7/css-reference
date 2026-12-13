@@ -91,8 +91,6 @@ extern ConVar	spec_freeze_distance_max;
 // HPE_END
 //=============================================================================
 ConVar cl_showhitboxes( "cl_showhitboxes", "0", FCVAR_CHEAT );
-ConVar cl_enable_hitmarks( "cl_enable_hitmarks", "1" );
-ConVar cl_enable_hitmarks_chat( "cl_enable_hitmarks_chat", "0" );
 
 ConVar cl_left_hand_ik( "cl_left_hand_ik", "0", 0, "Attach player's left hand to rifle with IK." );
 
@@ -766,15 +764,7 @@ C_CSPlayer::C_CSPlayer() :
 
     m_bPlayingFreezeCamSound = false;
 
-    ListenForGameEvent( "bullet_impact" );
-	ListenForGameEvent( "bullet_hit_player" );
-	ListenForGameEvent( "bullet_player_hitboxes" );
-	ListenForGameEvent( "player_lag_hitboxes" );
-	ListenForGameEvent( "player_hurt" );
-
 	m_bIsInsideLagCompensationContext = false;
-	m_flHitMarkerDisplayCurrentTime = 0.0f;
-	m_bHitMark = false;
 
 }
 
@@ -1366,48 +1356,6 @@ int	C_CSPlayer::GetMaxHealth() const
 //-----------------------------------------------------------------------------
 // Purpose: Return the local player, or the player being spectated in-eye
 //-----------------------------------------------------------------------------
-void C_CSPlayer::FireGameEvent( IGameEvent* event )
-{
-	BaseClass::FireGameEvent( event );
-
-	// Hitmarks always work regardless of debug mode
-	if ( cl_enable_hitmarks.GetBool() && FStrEq( event->GetName(), "player_hurt" ) )
-	{
-		const int index = event->GetInt( "attacker" );
-		if ( index == GetUserID() && IsLocalPlayer() )
-		{
-			const auto playerUserID = event->GetInt( "userid" );
-			const auto player		= ( C_CSPlayer* )UTIL_PlayerByUserId( playerUserID );
-			if ( player && !player->IsLocalPlayer() )
-			{
-				m_bHitMark			= true;
-				auto health_damages = event->GetInt( "dmg_health" );
-				auto armor_damages	= event->GetInt( "dmg_armor" );
-				CLocalPlayerFilter filter;
-				EmitSound( filter, GetSoundSourceIndex(), "Player.Hitmark" );
-				CHudChat* hudChat = ( CHudChat* )GET_HUDELEMENT( CHudChat );
-				if ( hudChat && cl_enable_hitmarks_chat.GetBool() )
-				{
-					hudChat->Printf( CHAT_FILTER_NONE,
-									 "\7FFFFFF\x7"
-									 "FF00FF%s\x7"
-									 "FFFFFF => \x7"
-									 "FF0000%i HP \7FFFFFF& \x7"
-									 "00FFFF %i AP "
-									 "\7FFFFFF(\7FF0000-%i HP \7FFFFFF& \x7"
-									 "00FFFF-%i AP\7FFFFFF)",
-									 player->GetPlayerName(),
-									 event->GetInt( "health" ),
-									 event->GetInt( "armor" ),
-									 health_damages,
-									 armor_damages );
-				}
-			}
-		}
-	}
-
-}
-
 C_CSPlayer* GetLocalOrInEyeCSPlayer( void )
 {
 	C_CSPlayer *player = C_CSPlayer::GetLocalCSPlayer();

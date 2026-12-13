@@ -85,9 +85,6 @@ void CWeaponXM1014::Spawn()
 
 float CWeaponXM1014::GetInaccuracy() const
 {
-	if ( weapon_accuracy_noinaccuracy.GetBool() )
-		return 0.0f;
-
 	if ( weapon_accuracy_model.GetInt() == 1 )
 		return 0.0f;
 
@@ -96,9 +93,6 @@ float CWeaponXM1014::GetInaccuracy() const
 
 float CWeaponXM1014::GetSpread() const
 {
-	if ( weapon_accuracy_nospread.GetBool() )
-		return 0.0f;
-
 	if ( weapon_accuracy_model.GetInt() == 1 )
 		return 0.0725f;
 

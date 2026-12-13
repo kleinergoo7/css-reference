@@ -120,7 +120,6 @@ public:
 	void PlayReloadEffect();
 
 	virtual void FireEvent( const Vector& origin, const QAngle& angles, int event, const char *options );
-    virtual void FireGameEvent(IGameEvent* event);
 
 	bool		 HasC4( void );
 
@@ -390,8 +389,6 @@ private:
 
 	QAngle m_angRenderAngles;
 	bool m_bIsInsideLagCompensationContext;
-	float m_flHitMarkerDisplayCurrentTime;
-	bool m_bHitMark;
 
   private:
 

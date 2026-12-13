@@ -13,7 +13,7 @@
 #include "ammodef.h"
 #include "cs_gamerules.h"
 
-#define ALLOW_WEAPON_SPREAD_DISPLAY	1
+#define ALLOW_WEAPON_SPREAD_DISPLAY	0
 
 #if defined( CLIENT_DLL )
 
@@ -23,14 +23,6 @@
 	#include "hud_crosshair.h"
 	#include "c_te_effect_dispatch.h"
 	#include "c_te_legacytempents.h"
-	#include "iviewrender.h"
-	#include "view_scene.h"
-	#include "materialsystem/imaterialproxy.h"
-	#include "materialsystem/imaterialvar.h"
-	#include "materialsystem/imaterial.h"
-	#include "materialsystem/imesh.h"
-	#include "materialsystem/itexture.h"
-
 	extern IVModelInfoClient* modelinfo;
 
 #else
@@ -45,9 +37,7 @@
 #endif
 
 
-ConVar weapon_accuracy_model( "weapon_accuracy_model", "2", FCVAR_REPLICATED | FCVAR_NOTIFY, "0) Original accuracy model\n1) Old accuracy model before Orange Box\n2) New accuracy model." );
-ConVar weapon_accuracy_noinaccuracy( "weapon_accuracy_noinaccuracy", "0", FCVAR_REPLICATED | FCVAR_NOTIFY );
-ConVar weapon_accuracy_nospread( "weapon_accuracy_nospread", "0", FCVAR_REPLICATED | FCVAR_NOTIFY );
+ConVar weapon_accuracy_model( "weapon_accuracy_model", "2", FCVAR_REPLICATED | FCVAR_DEVELOPMENTONLY | FCVAR_ARCHIVE );
 
 // ----------------------------------------------------------------------------- //
 // Global functions.
@@ -335,11 +325,9 @@ LINK_ENTITY_TO_CLASS( weapon_cs_base, CWeaponCSBase );
 	ConVar cl_crosshaircolor_r( "cl_crosshaircolor_r", "50", FCVAR_CLIENTDLL | FCVAR_ARCHIVE );
 	ConVar cl_crosshaircolor_g( "cl_crosshaircolor_g", "250", FCVAR_CLIENTDLL | FCVAR_ARCHIVE );
 	ConVar cl_crosshaircolor_b( "cl_crosshaircolor_b", "50", FCVAR_CLIENTDLL | FCVAR_ARCHIVE );
-	ConVar cl_crosshair_picture( "cl_crosshair_picture", "0", FCVAR_CLIENTDLL | FCVAR_ARCHIVE );
-
 #if ALLOW_WEAPON_SPREAD_DISPLAY
-	ConVar weapon_debug_spread_show( "weapon_debug_spread_show", "0", FCVAR_CLIENTDLL, "Enables display of weapon accuracy; 1: show accuracy box, 2: show box with recoil offset" );
-	ConVar weapon_debug_spread_gap( "weapon_debug_spread_gap", "0.67", FCVAR_CLIENTDLL );
+	ConVar weapon_debug_spread_show( "weapon_debug_spread_show", "0", FCVAR_CLIENTDLL | FCVAR_DEVELOPMENTONLY, "Enables display of weapon accuracy; 1: show accuracy box, 2: show box with recoil offset" );
+	ConVar weapon_debug_spread_gap( "weapon_debug_spread_gap", "0.67", FCVAR_CLIENTDLL | FCVAR_DEVELOPMENTONLY );
 #endif
 
 	// [paquin] make sure crosshair scales independent of frame rate
@@ -704,9 +692,6 @@ void CWeaponCSBase::ItemBusyFrame()
 
 float CWeaponCSBase::GetInaccuracy() const
 {
-	if ( weapon_accuracy_noinaccuracy.GetBool() )
-		return 0.0f;
-
 	CCSPlayer *pPlayer = GetPlayerOwner();
 	if ( !pPlayer )
 		return 0.0f;
@@ -727,9 +712,6 @@ float CWeaponCSBase::GetInaccuracy() const
 
 float CWeaponCSBase::GetSpread() const
 {
-	if ( weapon_accuracy_nospread.GetBool() )
-		return 0.0f;
-
 	if ( weapon_accuracy_model.GetInt() == 1 )
 		return 0.0f;
 
@@ -1020,10 +1002,6 @@ void CWeaponCSBase::DefaultTouch(CBaseEntity *pOther)
 	//-----------------------------------------------------------------------------
 	void CWeaponCSBase::DrawCrosshair()
 	{
-		static ConVar cl_crosshairoutline( "cl_crosshairoutline", "1", FCVAR_CLIENTDLL | FCVAR_ARCHIVE );
-
-		bool bCrosshairOutline = cl_crosshairoutline.GetBool();
-
 		if ( !crosshair.GetInt() )
 			return;
 
@@ -1039,19 +1017,6 @@ void CWeaponCSBase::DefaultTouch(CBaseEntity *pOther)
 
 		if ( !pPlayer )
 			return;
-
-		auto&& flHitMarkDisplayCurrentTime = pPlayer->m_flHitMarkerDisplayCurrentTime;
-		auto flTimeBase					   = gpGlobals->curtime;
-		auto&& bHitMark					   = pPlayer->m_bHitMark;
-
-		static ConVar cl_hitmark_duration( "cl_hitmark_duration", "1.0" );
-		auto flHitMarkDuration = cl_hitmark_duration.GetFloat();
-
-		if ( bHitMark )
-		{
-			flHitMarkDisplayCurrentTime = flTimeBase + flHitMarkDuration;
-			bHitMark = false;
-		}
 
 		// localplayer must be owner if not in Spec mode
 		Assert( (pPlayer == GetPlayerOwner()) || ( pPlayer->GetObserverMode()==OBS_MODE_IN_EYE) );
@@ -1106,10 +1071,15 @@ void CWeaponCSBase::DefaultTouch(CBaseEntity *pOther)
 		if ( pPlayer->HasShield() && pPlayer->IsShieldDrawn() == true )
 			 return;
 
-		static ConVar cl_crosshair_always_visible( "cl_crosshair_always_visible", "0", FCVAR_CHEAT | FCVAR_CLIENTDLL );
-
 		// no crosshair for sniper rifles
-		bool bCrosshairVisible = crosshair.GetBool() && (GetCSWpnData().m_WeaponType != WEAPONTYPE_SNIPER_RIFLE || cl_crosshair_always_visible.GetBool());
+		bool bCrosshairVisible = crosshair.GetBool() && GetCSWpnData().m_WeaponType != WEAPONTYPE_SNIPER_RIFLE;
+
+		if ( !bCrosshairVisible 
+#if ALLOW_WEAPON_SPREAD_DISPLAY
+			&& !weapon_debug_spread_show.GetBool()
+#endif
+			)
+			 return;
 
 		float fHalfFov = DEG2RAD(pPlayer->GetFOV()) * 0.5f;
 
@@ -1224,170 +1194,36 @@ void CWeaponCSBase::DefaultTouch(CBaseEntity *pOther)
 		int iCenterX = ScreenWidth() / 2;
 		int iCenterY = ScreenHeight() / 2;
 
-		if ( cl_crosshair_picture.GetBool() )
+		if ( bCrosshairVisible )
 		{
-			static auto pCrosshairMaterial	  = materials->FindMaterial( "crosshair/crosshair", TEXTURE_GROUP_OTHER );
-			static auto pCrosshairHitMaterial = materials->FindMaterial( "crosshair/crosshair_hit",
-																		 TEXTURE_GROUP_OTHER );
+			// draw horizontal crosshair lines
+			int iInnerLeft	= iCenterX - iCrosshairDistance - iBarThickness / 2;
+			int iInnerRight	= iInnerLeft + 2 * iCrosshairDistance + iBarThickness;
+			int iOuterLeft	= iInnerLeft - iBarSize;
+			int iOuterRight	= iInnerRight + iBarSize;
+			int y0 = iCenterY - iBarThickness / 2;
+			int y1 = y0 + iBarThickness;
+			DrawCrosshairRect( iOuterLeft, y0, iInnerLeft, y1, bAdditive );
+			DrawCrosshairRect( iInnerRight, y0, iOuterRight, y1, bAdditive );
 
-			CMatRenderContextPtr pRenderContext( materials );
+			// draw vertical crosshair lines
+			int iInnerTop		= iCenterY - iCrosshairDistance - iBarThickness / 2;
+			int iInnerBottom	= iInnerTop + 2 * iCrosshairDistance + iBarThickness;
+			int iOuterTop		= iInnerTop - iBarSize;
+			int iOuterBottom	= iInnerBottom + iBarSize;
+			int x0 = iCenterX - iBarThickness / 2;
+			int x1 = x0 + iBarThickness;
+			DrawCrosshairRect( x0, iOuterTop, x1, iInnerTop, bAdditive );
+			DrawCrosshairRect( x0, iInnerBottom, x1, iOuterBottom, bAdditive );
 
-			int nViewportX, nViewportY, nViewportWidth, nViewportHeight;
-			pRenderContext->GetViewport( nViewportX, nViewportY, nViewportWidth, nViewportHeight );
-
-			if ( bCrosshairVisible )
+			// draw dot
+			if ( cl_crosshairdot.GetBool() )
 			{
-				CMaterialReference refCrosshair;
-				refCrosshair.Init( pCrosshairMaterial );
-
-				pRenderContext->DrawScreenSpaceRectangle( refCrosshair,
-														  nViewportWidth / 2
-															- pCrosshairMaterial->GetMappingWidth() / 2,
-														  nViewportHeight / 2
-															- pCrosshairMaterial->GetMappingHeight() / 2,
-														  pCrosshairMaterial->GetMappingWidth(),
-														  pCrosshairMaterial->GetMappingHeight(),
-														  nViewportX,
-														  nViewportY,
-														  nViewportX + nViewportWidth - 1,
-														  nViewportY + nViewportHeight - 1,
-														  nViewportWidth,
-														  nViewportHeight );
-			}
-
-			if ( flHitMarkDisplayCurrentTime >= flTimeBase && pCrosshairHitMaterial )
-			{
-				float flAlpha = ( flHitMarkDisplayCurrentTime - flTimeBase ) / flHitMarkDuration;
-
-				if ( flAlpha <= 0.0f )
-				{
-					flHitMarkDisplayCurrentTime = 0.0f;
-				}
-
-				CMaterialReference refCrosshairHit;
-				refCrosshairHit.Init( pCrosshairHitMaterial );
-
-				refCrosshairHit->AlphaModulate( flAlpha );
-
-				pRenderContext->DrawScreenSpaceRectangle( refCrosshairHit,
-															nViewportWidth / 2
-															- pCrosshairHitMaterial->GetMappingWidth() / 2,
-															nViewportHeight / 2
-															- pCrosshairHitMaterial->GetMappingHeight() / 2,
-															pCrosshairHitMaterial->GetMappingWidth(),
-															pCrosshairHitMaterial->GetMappingHeight(),
-															nViewportX,
-															nViewportY,
-															nViewportX + nViewportWidth - 1,
-															nViewportY + nViewportHeight - 1,
-															nViewportWidth,
-															nViewportHeight );
-			}
-		}
-		else
-		{
-			if ( bCrosshairVisible )
-			{
-				// draw horizontal crosshair lines
-				int iInnerLeft	= iCenterX - iCrosshairDistance - iBarThickness / 2;
-				int iInnerRight = iInnerLeft + 2 * iCrosshairDistance + iBarThickness;
-				int iOuterLeft	= iInnerLeft - iBarSize;
-				int iOuterRight = iInnerRight + iBarSize;
-				int y0			= iCenterY - iBarThickness / 2;
-				int y1			= y0 + iBarThickness;
-
-				// draw vertical crosshair lines
-				int iInnerTop	 = iCenterY - iCrosshairDistance - iBarThickness / 2;
-				int iInnerBottom = iInnerTop + 2 * iCrosshairDistance + iBarThickness;
-				int iOuterTop	 = iInnerTop - iBarSize;
-				int iOuterBottom = iInnerBottom + iBarSize;
-				int x0			 = iCenterX - iBarThickness / 2;
-				int x1			 = x0 + iBarThickness;
-
-				auto bShouldDrawOutline = bCrosshairOutline;
-
-				// Outline: Draw larger black rectangles
-				if ( bShouldDrawOutline )
-				{
-					vgui::surface()->DrawSetColor( 0, 0, 0, 255 );
-
-					// Draw horizontal bars outline
-					DrawCrosshairRect( iOuterLeft - 1, y0 - 1, iInnerLeft + 1, y1 + 1, false );
-					DrawCrosshairRect( iInnerRight - 1, y0 - 1, iOuterRight + 1, y1 + 1, false );
-
-					// Draw vertical bars outline
-					DrawCrosshairRect( x0 - 1, iOuterTop - 1, x1 + 1, iInnerTop + 1, false );
-					DrawCrosshairRect( x0 - 1, iInnerBottom - 1, x1 + 1, iOuterBottom + 1, false );
-				}
-
-				auto bShouldDrawDot = cl_crosshairdot.GetBool();
-
-				// Draw dot outline
-				if ( bShouldDrawOutline && bShouldDrawDot )
-				{
-					vgui::surface()->DrawSetColor( 0, 0, 0, 255 );
-					DrawCrosshairRect( x0 - 1, y0 - 1, x1 + 1, y1 + 1, false );
-				}
-
-				vgui::surface()->DrawSetColor( r, g, b, alpha );
-
-				DrawCrosshairRect( iOuterLeft, y0, iInnerLeft, y1, bAdditive );
-				DrawCrosshairRect( iInnerRight, y0, iOuterRight, y1, bAdditive );
-
-				DrawCrosshairRect( x0, iOuterTop, x1, iInnerTop, bAdditive );
-				DrawCrosshairRect( x0, iInnerBottom, x1, iOuterBottom, bAdditive );
-
-				// draw dot
-				if ( bShouldDrawDot )
-				{
-					int x0 = iCenterX - iBarThickness / 2;
-					int x1 = x0 + iBarThickness;
-					int y0 = iCenterY - iBarThickness / 2;
-					int y1 = y0 + iBarThickness;
-					DrawCrosshairRect( x0, y0, x1, y1, bAdditive );
-				}
-			}
-
-			if ( flHitMarkDisplayCurrentTime >= flTimeBase )
-			{
-				float flAlpha = ( flHitMarkDisplayCurrentTime - flTimeBase ) / flHitMarkDuration;
-
-				if ( flAlpha <= 0.0f )
-				{
-					flHitMarkDisplayCurrentTime = 0.0f;
-				}
-
-				int tocenter  = 15;
-				int initpos	  = 25;
-
-				initpos	 += iBarSize * 2;
-				tocenter += iBarSize * 2;
-
-				float oldAlphaMultiplier = vgui::surface()->DrawGetAlphaMultiplier();
-
-				vgui::surface()->DrawSetColor( r, g, b, int( flAlpha * 255.0f ) );
-
-				for ( int i = -1; i < 2; i++ )
-				{
-					tocenter += i;
-					initpos	 += i;
-					vgui::surface()->DrawLine( iCenterX - initpos,
-												iCenterY - initpos,
-												iCenterX - tocenter,
-												iCenterY - tocenter );
-					vgui::surface()->DrawLine( iCenterX + initpos,
-												iCenterY + initpos,
-												iCenterX + tocenter,
-												iCenterY + tocenter );
-					vgui::surface()->DrawLine( iCenterX - initpos,
-												iCenterY + initpos,
-												iCenterX - tocenter,
-												iCenterY + tocenter );
-					vgui::surface()->DrawLine( iCenterX + initpos,
-												iCenterY - initpos,
-												iCenterX + tocenter,
-												iCenterY - tocenter );
-				}
+				int x0 = iCenterX - iBarThickness / 2;
+				int x1 = x0 + iBarThickness;
+				int y0 = iCenterY - iBarThickness / 2;
+				int y1 = y0 + iBarThickness;
+				DrawCrosshairRect( x0, y0, x1, y1, bAdditive );
 			}
 		}
 
