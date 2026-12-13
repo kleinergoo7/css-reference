@@ -73,7 +73,12 @@ void CreateDumpDirectory( const char *szDirectoryName )
 
 void CPolyhedron_AllocByNew::Release( void )
 {
-	delete this;
+	// Allocate() creates this object with placement new over a
+	// new unsigned char[...] block, so release must run the destructor
+	// explicitly and free the array allocation (scalar delete this was
+	// an alloc/dealloc mismatch).
+	this->~CPolyhedron_AllocByNew();
+	delete[] (unsigned char *)this;
 }
 
 CPolyhedron_AllocByNew *CPolyhedron_AllocByNew::Allocate( unsigned short iVertices, unsigned short iLines, unsigned short iIndices, unsigned short iPolygons ) //creates the polyhedron along with enough memory to hold all it's data in a single allocation

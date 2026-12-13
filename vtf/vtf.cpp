@@ -615,20 +615,9 @@ void CVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pSta
 	// The image data start offset
 	int nOffset = pImageDataInfo->resData;
 
-	// get to the right miplevel
-	for( i = m_nMipCount - 1; i > nMipLevel; --i )
-	{
-		ComputeMipLevelDimensions( i, &iMipWidth, &iMipHeight, &iMipDepth );
-		int iMipLevelSize = ImageLoader::GetMemRequired( iMipWidth, iMipHeight, iMipDepth, m_Format, false );
-		nOffset += iMipLevelSize * m_nFrameCount * m_nFaceCount;
-	}
-
-	// get to the right frame
-	ComputeMipLevelDimensions( nMipLevel, &iMipWidth, &iMipHeight, &iMipDepth );
-	int nFaceSize = ImageLoader::GetMemRequired( iMipWidth, iMipHeight, iMipDepth, m_Format, false );
-
 	// For backwards compatibility, we don't read in the spheremap fallback on
-	// older format .VTF files...
+	// older format .VTF files... (on-disk face count; also applies to the
+	// preceding-miplevel offset accumulation below)
 	int nFacesToRead = m_nFaceCount;
 	if ( IsCubeMap() )
 	{
@@ -641,6 +630,18 @@ void CVTFTexture::ImageFileInfo( int nFrame, int nFace, int nMipLevel, int *pSta
 			}
 		}
 	}
+
+	// get to the right miplevel
+	for( i = m_nMipCount - 1; i > nMipLevel; --i )
+	{
+		ComputeMipLevelDimensions( i, &iMipWidth, &iMipHeight, &iMipDepth );
+		int iMipLevelSize = ImageLoader::GetMemRequired( iMipWidth, iMipHeight, iMipDepth, m_Format, false );
+		nOffset += iMipLevelSize * m_nFrameCount * nFacesToRead;
+	}
+
+	// get to the right frame
+	ComputeMipLevelDimensions( nMipLevel, &iMipWidth, &iMipHeight, &iMipDepth );
+	int nFaceSize = ImageLoader::GetMemRequired( iMipWidth, iMipHeight, iMipDepth, m_Format, false );
 
 	int nFrameSize = nFacesToRead * nFaceSize;
 	nOffset += nFrameSize * nFrame;
@@ -732,6 +733,15 @@ bool CVTFTexture::LoadImageData( CUtlBuffer &buf, const VTFFileHeader_t &header,
 
 	int nGet = buf.TellGet();
 
+	// V7.0 cubemaps store only the 6 cube faces on disk (no spheremap);
+	// 7.1-7.4 store 7 (spheremap stripped below); >=7.5 store 6. Reading
+	// m_nFaceCount (7) faces for 7.0 ran past the data and failed the load.
+	int nFacesOnDisk = m_nFaceCount;
+	if ( IsCubeMap() && header.version[0] == 7 && header.version[1] == 0 )
+	{
+		nFacesOnDisk = 6;
+	}
+
 retryCubemapLoad:
 	for (int iMip = m_nMipCount; --iMip >= 0; )
 	{
@@ -743,7 +753,7 @@ retryCubemapLoad:
 
 		for (int iFrame = 0; iFrame < m_nFrameCount; ++iFrame)
 		{
-			for (int iFace = 0; iFace < m_nFaceCount; ++iFace)
+			for (int iFace = 0; iFace < nFacesOnDisk; ++iFace)
 			{
 				// printf("\n tex %p mip %i frame %i face %i  size %i  buf offset %i", this, iMip, iFrame, iFace, iMipSize, buf.TellGet() );
 				unsigned char *pMipBits = ImageData( iFrame, iFace, iMip );

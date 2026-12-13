@@ -154,6 +154,7 @@ int GetMemRequired( int width, int height, int depth, ImageFormat imageFormat, b
 			switch ( imageFormat )
 			{
 			case IMAGE_FORMAT_DXT1:
+			case IMAGE_FORMAT_DXT1_ONEBITALPHA:
 			case IMAGE_FORMAT_DXT1_RUNTIME:
 			case IMAGE_FORMAT_ATI1N:
 				return numBlocks * 8;
