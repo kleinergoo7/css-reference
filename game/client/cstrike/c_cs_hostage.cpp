@@ -180,6 +180,9 @@ C_CHostage::C_CHostage()
 	m_flDeadOrRescuedTime = 0.0;
 	m_flLastBodyYaw = 0;
 	m_createdLowViolenceRagdoll = false;
+
+	// TODO: Get IK working on the steep slopes CS has, then enable it on characters.
+	m_EntClientFlags |= ENTCLIENTFLAG_DONTUSEIK;
 	m_leader = NULL;
 	m_blinkTimer.Invalidate();
 	m_seq = -1;

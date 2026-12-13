@@ -5,7 +5,6 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
-
 #include <stdarg.h>
 #include "engine/IEngineSound.h"
 #include "filesystem.h"
@@ -28,7 +27,7 @@ public:
 
 	// touch lists
 	virtual void	ResetTouchList( void );
-	virtual bool	AddToTouched( int entindex, const trace_t& tr, const Vector& impactvelocity );
+	virtual bool	AddToTouched( const trace_t& tr, const Vector& impactvelocity );
 	virtual void	ProcessImpacts( void );
 
 	// Numbered line printf
@@ -53,7 +52,6 @@ private:
 	{
 		Vector	deltavelocity;
 		trace_t trace;
-        int 	entindex;
 
 		touchlist_t() = default;
 
@@ -108,27 +106,14 @@ void CMoveHelperClient::ResetTouchList( void )
 // Adds to the touched list 
 //-----------------------------------------------------------------------------
 
-bool CMoveHelperClient::AddToTouched( int entindex, const trace_t& tr, const Vector& impactvelocity )
+bool CMoveHelperClient::AddToTouched( const trace_t& tr, const Vector& impactvelocity )
 {
-    int i;
-
-	auto pPlayer = C_BasePlayer::GetLocalPlayer();
-	if ( !pPlayer )
-        return false;
-
-    if ( !tr.m_pEnt )
-        return false;
-
-    if ( tr.m_pEnt == pPlayer->GetBaseEntity() )
-	{
-		Assert( !"CMoveHelperClient::AddToTouched:  Tried to add self to touchlist!!!" );
-		return false;
-    }
+	int i;
 
 	// Look for duplicates
 	for (i = 0; i < m_TouchList.Size(); i++)
 	{
-		if (m_TouchList[i].entindex == entindex)
+		if (m_TouchList[i].trace.m_pEnt == tr.m_pEnt)
 		{
 			return false;
 		}
@@ -136,7 +121,6 @@ bool CMoveHelperClient::AddToTouched( int entindex, const trace_t& tr, const Vec
 
 	i = m_TouchList.AddToTail();
 	m_TouchList[i].trace = tr;
-	m_TouchList[i].entindex = entindex;
 	VectorCopy( impactvelocity, m_TouchList[i].deltavelocity );
 
 	return true;
@@ -151,8 +135,8 @@ void CMoveHelperClient::ProcessImpacts( void )
 	// Relink in order to build absorigin and absmin/max to reflect any changes
 	//  from prediction.  Relink will early out on SOLID_NOT
 
-	// Touch triggers on the client
-	// pPlayer->PhysicsTouchTriggers();
+	// TODO: Touch triggers on the client
+	//pPlayer->PhysicsTouchTriggers();
 
 	// Don't bother if the player ain't solid
 	if ( pPlayer->IsSolidFlagSet( FSOLID_NOT_SOLID ) )
@@ -163,14 +147,9 @@ void CMoveHelperClient::ProcessImpacts( void )
 
 	// Touch other objects that were intersected during the movement.
 	for (int i = 0 ; i < m_TouchList.Size(); i++)
-    {
-        if (m_TouchList[i].entindex < 0 || m_TouchList[i].entindex >= NUM_ENT_ENTRIES)
-        {
-            continue;
-        }
-
+	{
 		// Run the impact function as if we had run it during movement.
-		C_BaseEntity *entity = ClientEntityList().GetEnt( m_TouchList[i].entindex );
+		C_BaseEntity *entity = ClientEntityList().GetEnt( m_TouchList[i].trace.m_pEnt->entindex() );
 		if ( !entity )
 			continue;
 
@@ -180,7 +159,7 @@ void CMoveHelperClient::ProcessImpacts( void )
 			continue;
 
 		// Reconstruct trace results.
-		m_TouchList[i].trace.m_pEnt = CBaseEntity::Instance( entity );
+		m_TouchList[i].trace.m_pEnt = entity;
 
 		// Use the velocity we had when we collided, so boxes will move, etc.
 		pPlayer->SetAbsVelocity( m_TouchList[i].deltavelocity );

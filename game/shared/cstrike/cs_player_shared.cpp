@@ -45,6 +45,9 @@
 #include "obstacle_pushaway.h"
 #include "props_shared.h"
 
+ConVar sv_showimpacts("sv_showimpacts", "0", FCVAR_REPLICATED, "Shows client (red) and server (blue) bullet impact point (1=both, 2=client-only, 3=server-only)" );
+ConVar sv_showplayerhitboxes( "sv_showplayerhitboxes", "0", FCVAR_REPLICATED, "Show lag compensated hitboxes for the specified player index whenever a player fires." );
+
 #define	CS_MASK_SHOOT (MASK_SOLID|CONTENTS_DEBRIS)
 
 const QAngle& CCSPlayer::GetRenderAngles()
@@ -521,6 +524,20 @@ void CCSPlayer::FireBullet(
 	bool bFirstHit = true;
 
 	CBasePlayer *lastPlayerHit = NULL;
+
+	if( sv_showplayerhitboxes.GetInt() > 0 )
+	{
+		CBasePlayer *lagPlayer = UTIL_PlayerByIndex( sv_showplayerhitboxes.GetInt() );
+		if( lagPlayer )
+		{
+#ifdef CLIENT_DLL
+			lagPlayer->DrawClientHitboxes(4, true);
+#else
+			lagPlayer->DrawServerHitboxes(4, true);
+#endif
+		}
+	}
+
     MDLCACHE_CRITICAL_SECTION();
 
 	// LOCAL (retail parity): enhanced bullet-debugger event producers
@@ -576,6 +593,32 @@ void CCSPlayer::FireBullet(
 			flPenetrationModifier = 1.0f;
 			flDamageModifier = 0.99f;
         }
+
+#ifdef CLIENT_DLL
+		if ( sv_showimpacts.GetInt() == 1 || sv_showimpacts.GetInt() == 2 )
+		{
+			// draw red client impact markers
+			debugoverlay->AddBoxOverlay( tr.endpos, Vector(-2,-2,-2), Vector(2,2,2), QAngle( 0, 0, 0), 255,0,0,127, 4 );
+
+			if ( tr.m_pEnt && tr.m_pEnt->IsPlayer() )
+			{
+				C_BasePlayer *player = ToBasePlayer( tr.m_pEnt );
+				player->DrawClientHitboxes( 4, true );
+			}
+		}
+#else
+		if ( sv_showimpacts.GetInt() == 1 || sv_showimpacts.GetInt() == 3 )
+		{
+			// draw blue server impact markers
+			NDebugOverlay::Box( tr.endpos, Vector(-2,-2,-2), Vector(2,2,2), 0,0,255,127, 4 );
+
+			if ( tr.m_pEnt && tr.m_pEnt->IsPlayer() )
+			{
+				CBasePlayer *player = ToBasePlayer( tr.m_pEnt );
+				player->DrawServerHitboxes( 4, true );
+			}
+		}
+#endif
 
 		if (is20special && iEnterMaterial >= 'A')
 		{

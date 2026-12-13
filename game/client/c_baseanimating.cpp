@@ -154,8 +154,29 @@ const unsigned int FCLIENTANIM_SEQUENCE_CYCLE = 0x00000001;
 
 static CUtlVector< clientanimating_t >	g_ClientSideAnimationList;
 
+BEGIN_RECV_TABLE_NOBASE( C_BaseAnimating, DT_ServerAnimationData )
+	RecvPropFloat(RECVINFO(m_flCycle)),
+END_RECV_TABLE()
+
+
+void RecvProxy_Sequence( const CRecvProxyData *pData, void *pStruct, void *pOut )
+{
+	// Have the regular proxy store the data.
+	RecvProxy_Int32ToInt32( pData, pStruct, pOut );
+
+	C_BaseAnimating *pAnimating = (C_BaseAnimating *)pStruct;
+
+	if ( !pAnimating )
+		return;
+
+	pAnimating->SetReceivedSequence();
+
+	// render bounds may have changed
+	pAnimating->UpdateVisibility();
+}
+
 IMPLEMENT_CLIENTCLASS_DT(C_BaseAnimating, DT_BaseAnimating, CBaseAnimating)
-	RecvPropInt(RECVINFO(m_nSequence)),
+	RecvPropInt(RECVINFO(m_nSequence), 0, RecvProxy_Sequence),
 	RecvPropInt(RECVINFO(m_nForceBone)),
 	RecvPropVector(RECVINFO(m_vecForce)),
 	RecvPropInt(RECVINFO(m_nSkin)),
@@ -182,12 +203,11 @@ IMPLEMENT_CLIENTCLASS_DT(C_BaseAnimating, DT_BaseAnimating, CBaseAnimating)
 	RecvPropEHandle(RECVINFO(m_hLightingOrigin)),
 	RecvPropEHandle(RECVINFO(m_hLightingOriginRelative)),
 
-	RecvPropFloat(RECVINFO(m_flCycle)),
+	RecvPropDataTable( "serveranimdata", 0, 0, &REFERENCE_RECV_TABLE( DT_ServerAnimationData ) ),
 
 	RecvPropFloat( RECVINFO( m_fadeMinDist ) ), 
 	RecvPropFloat( RECVINFO( m_fadeMaxDist ) ), 
 	RecvPropFloat( RECVINFO( m_flFadeScale ) ),
-	RecvPropBool( RECVINFO(m_bUseIks) ),
 
 END_RECV_TABLE()
 
@@ -213,7 +233,6 @@ BEGIN_PREDICTION_DATA( C_BaseAnimating )
 	// DEFINE_PRED_FIELD( m_nPrevResetEventsParity, FIELD_INTEGER, 0 ),
 
 	DEFINE_PRED_FIELD( m_nMuzzleFlashParity, FIELD_CHARACTER, FTYPEDESC_INSENDTABLE ),
-	//DEFINE_FIELD( m_nAnimatedTickCount, FIELD_TICK )
 	//DEFINE_FIELD( m_nOldMuzzleFlashParity, FIELD_CHARACTER ),
 
 	//DEFINE_FIELD( m_nPrevNewSequenceParity, FIELD_INTEGER ),
@@ -830,6 +849,8 @@ ShadowType_t C_BaseAnimating::ShadowCastType()
 void C_BaseAnimating::SetPredictable( bool state )
 {
 	BaseClass::SetPredictable( state );
+
+	UpdateRelevantInterpolatedVars();
 }
 
 //-----------------------------------------------------------------------------
@@ -881,43 +902,6 @@ void C_BaseAnimating::RemoveBaseAnimatingInterpolatedVars()
 	{
 		RemoveVar( &m_flCycle, false );
 	}
-}
-
-void C_BaseAnimating::StudioFrameAdvanceInternal( CStudioHdr *pStudioHdr, float flCycleDelta )
-{
-	float flNewCycle = GetCycle() + flCycleDelta;
-	if (flNewCycle < 0.0 || flNewCycle >= 1.0) 
-	{
-		if (m_bSequenceLoops)
-		{
-			flNewCycle -= (int)(flNewCycle);
-		}
-		else
-		{
-			flNewCycle = (flNewCycle < 0.0f) ? 0.0f : 1.0f;
-		}
-		m_bSequenceFinished = true;	// just in case it wasn't caught in GetEvents
-	}
-	else if (flNewCycle > GetLastVisibleCycle( pStudioHdr, GetSequence() ))
-	{
-		m_bSequenceFinished = true;
-	}
-
-	SetCycle( flNewCycle );
-
-	/*
-	if (!IsPlayer())
-		Msg("%s %6.3f : %6.3f %6.3f (%.3f) %.3f\n", 
-			GetClassname(), gpGlobals->curtime, 
-			m_flAnimTime.Get(), m_flPrevAnimTime, flInterval, GetCycle() );
-	*/
- 
-	m_flGroundSpeed = GetSequenceGroundSpeed( pStudioHdr, GetSequence() ) * GetModelScale();
-
-	// Msg("%s : %s : %5.1f\n", GetClassname(), GetSequenceName( GetSequence() ), GetCycle() );
-	InvalidatePhysicsRecursive( ANIMATION_CHANGED );
-
-	InvalidateBoneCacheIfOlderThan( 0 );
 }
 
 void C_BaseAnimating::InvalidateBoneCacheIfOlderThan( float deltaTime )
@@ -1447,7 +1431,7 @@ void C_BaseAnimating::GetCachedBoneMatrix( int boneIndex, matrix3x4_t &out )
 //-----------------------------------------------------------------------------
 // Purpose:	move position and rotation transforms into global matrices
 //-----------------------------------------------------------------------------
-void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternion *q, const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed, float flCurrentTime )
+void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternion *q, const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
 {
 	VPROF_BUDGET( "C_BaseAnimating::BuildTransformations", VPROF_BUDGETGROUP_CLIENT_ANIMATION );
 
@@ -1563,7 +1547,7 @@ void C_BaseAnimating::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quater
 				}
 
 				// do jiggle physics
-				m_pJiggleBones->BuildJiggleTransformations( i, flCurrentTime, jiggleInfo, goalMX, GetBoneForWrite( i ) );
+				m_pJiggleBones->BuildJiggleTransformations( i, gpGlobals->realtime, jiggleInfo, goalMX, GetBoneForWrite( i ) );
 
 			}
 			else if (hdr->boneParent(i) == -1) 
@@ -1792,7 +1776,7 @@ CollideType_t C_BaseAnimating::GetCollideType( void )
 //-----------------------------------------------------------------------------
 // Purpose: if the active sequence changes, keep track of the previous ones and decay them based on their decay rate
 //-----------------------------------------------------------------------------
-void C_BaseAnimating::MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, float currentTime, Vector pos[], Quaternion q[] )
+void C_BaseAnimating::MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, Vector pos[], Quaternion q[] )
 {
 	VPROF( "C_BaseAnimating::MaintainSequenceTransitions" );
 
@@ -1808,8 +1792,8 @@ void C_BaseAnimating::MaintainSequenceTransitions( IBoneSetup &boneSetup, float 
 	m_SequenceTransitioner.CheckForSequenceChange( 
 		boneSetup.GetStudioHdr(),
 		GetSequence(),
-		m_bForceSequenceTransitions ? true : m_nNewSequenceParity != m_nPrevNewSequenceParity,
-		m_bForceSequenceTransitions ? true : !IsNoInterpolationFrame()
+		m_nNewSequenceParity != m_nPrevNewSequenceParity,
+		!IsNoInterpolationFrame()
 		);
 
 	m_nPrevNewSequenceParity = m_nNewSequenceParity;
@@ -1820,7 +1804,7 @@ void C_BaseAnimating::MaintainSequenceTransitions( IBoneSetup &boneSetup, float 
 		GetSequence(),
 		flCycle,
 		m_flPlaybackRate,
-		currentTime
+		gpGlobals->curtime
 		);
 
 
@@ -1829,18 +1813,18 @@ void C_BaseAnimating::MaintainSequenceTransitions( IBoneSetup &boneSetup, float 
 	{
 		C_AnimationLayer *blend = &m_SequenceTransitioner.m_animationQueue[i];
 
-		float dt = (currentTime - blend->m_flLayerAnimtime);
+		float dt = (gpGlobals->curtime - blend->m_flLayerAnimtime);
 		flCycle = blend->m_flCycle + dt * blend->m_flPlaybackRate * GetSequenceCycleRate( boneSetup.GetStudioHdr(), blend->m_nSequence );
 		flCycle = ClampCycle( flCycle, IsSequenceLooping( boneSetup.GetStudioHdr(), blend->m_nSequence ) );
 
 #if 1 // _DEBUG
 		if (/*Q_stristr( hdr->pszName(), r_sequence_debug.GetString()) != NULL || */ r_sequence_debug.GetInt() == entindex())
 		{
-			DevMsgRT( "%8.4f : %30s : %5.3f : %4.2f  +\n", currentTime, boneSetup.GetStudioHdr()->pSeqdesc( blend->m_nSequence ).pszLabel(), flCycle, (float)blend->m_flWeight );
+			DevMsgRT( "%8.4f : %30s : %5.3f : %4.2f  +\n", gpGlobals->curtime, boneSetup.GetStudioHdr()->pSeqdesc( blend->m_nSequence ).pszLabel(), flCycle, (float)blend->m_flWeight );
 		}
 #endif
 
-		boneSetup.AccumulatePose( pos, q, blend->m_nSequence, flCycle, blend->m_flWeight, currentTime, m_pIk );
+		boneSetup.AccumulatePose( pos, q, blend->m_nSequence, flCycle, blend->m_flWeight, gpGlobals->curtime, m_pIk );
 	}
 }
 
@@ -1968,11 +1952,7 @@ void C_BaseAnimating::StandardBlendingRules( CStudioHdr *hdr, Vector pos[], Quat
 
 	// debugoverlay->AddTextOverlay( GetAbsOrigin() + Vector( 0, 0, 64 ), 0, 0, "%30s %6.2f : %6.2f", hdr->pSeqdesc( GetSequence() )->pszLabel( ), fCycle, 1.0 );
 
-    // TODO_ENHANCED: Do that only for client side animations
-    if (m_bClientSideAnimation)
-    {
-		MaintainSequenceTransitions( boneSetup, fCycle, currentTime, pos, q );
-    }
+	MaintainSequenceTransitions( boneSetup, fCycle, pos, q );
 
 	AccumulateLayers( boneSetup, pos, q, currentTime );
 
@@ -2893,12 +2873,10 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 			AddFlag( EFL_SETTING_UP_BONES );
 
 			// NOTE: For model scaling, we need to opt out of IK because it will mark the bones as already being calculated
-			if ( !IsModelScaled() && m_bUseIks )
+			if ( !IsModelScaled() )
 			{
                 // only allocate an ik block if the npc can use it
-                // The flag is now completely ignored to match server bones!
-                // If it doesn't work well, blame models.
-				if ( !m_pIk && hdr->numikchains() > 0 )
+				if ( !m_pIk && hdr->numikchains() > 0 && !(m_EntClientFlags & ENTCLIENTFLAG_DONTUSEIK) )
 				{
 					m_pIk = new CIKContext;
 				}
@@ -2949,7 +2927,7 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 				m_pIk->SolveDependencies( pos, q, m_BoneAccessor.GetBoneArrayForWrite(), boneComputed );
 			}
 
-			BuildTransformations( hdr, pos, q, parentTransform, bonesMaskNeedRecalc, boneComputed, currentTime );
+			BuildTransformations( hdr, pos, q, parentTransform, bonesMaskNeedRecalc, boneComputed );
 
 			RemoveFlag( EFL_SETTING_UP_BONES );
 			ControlMouth( hdr );
@@ -3012,18 +2990,8 @@ C_BaseAnimating* C_BaseAnimating::FindFollowedEntity()
 
 void C_BaseAnimating::InvalidateBoneCache()
 {
-	m_iMostRecentModelBoneCounter = 0xFFFFFFFF;
-	m_flLastBoneSetupTime		  = -FLT_MAX;
-
-	if ( m_pBoneMergeCache )
-	{
-		delete m_pBoneMergeCache;
-		m_pBoneMergeCache = NULL;
-		// recreated in BuildTransformations
-	}
-
-	Studio_DestroyBoneCache( m_hitboxBoneCacheHandle );
-	m_hitboxBoneCacheHandle = 0;
+	m_iMostRecentModelBoneCounter = g_iModelBoneCounter - 1;
+	m_flLastBoneSetupTime = -FLT_MAX; 
 }
 
 
@@ -4464,6 +4432,21 @@ void C_BaseAnimating::PreDataUpdate( DataUpdateType_t updateType )
 {
 	VPROF( "C_BaseAnimating::PreDataUpdate" );
 
+	m_flOldCycle = GetCycle();
+	m_nOldSequence = GetSequence();
+	m_flOldModelScale = GetModelScale();
+
+	int i;
+	for ( i=0;i<MAXSTUDIOBONECTRLS;i++ )
+	{
+		m_flOldEncodedController[i] = m_flEncodedController[i];
+	}
+
+	for ( i=0;i<MAXSTUDIOPOSEPARAM;i++ )
+	{
+		 m_flOldPoseParameters[i] = m_flPoseParameter[i];
+	}
+
 	BaseClass::PreDataUpdate( updateType );
 }
 
@@ -5107,7 +5090,7 @@ float C_BaseAnimating::GetLastVisibleCycle( CStudioHdr *pStudioHdr, int iSequenc
 //=========================================================
 void C_BaseAnimating::StudioFrameAdvance()
 {
-	if ( !m_bClientSideAnimation )
+	if ( m_bClientSideAnimation )
 		return;
 
 	CStudioHdr *hdr = GetModelPtr();
@@ -5534,6 +5517,44 @@ static Vector	hullcolor[8] =
 	Vector( 0.5, 1.0, 1.0 ),
 	Vector( 1.0, 1.0, 1.0 )
 };
+
+//-----------------------------------------------------------------------------
+// Purpose: Draw the current hitboxes
+//-----------------------------------------------------------------------------
+void C_BaseAnimating::DrawClientHitboxes( float duration /*= 0.0f*/, bool monocolor /*= false*/  )
+{
+	CStudioHdr *pStudioHdr = GetModelPtr();
+	if ( !pStudioHdr )
+		return;
+
+	mstudiohitboxset_t *set =pStudioHdr->pHitboxSet( m_nHitboxSet );
+	if ( !set )
+		return;
+
+	Vector position;
+	QAngle angles;
+
+	int r = 255;
+	int g = 0;
+	int b = 0;
+
+	for ( int i = 0; i < set->numhitboxes; i++ )
+	{
+		mstudiobbox_t *pbox = set->pHitbox( i );
+
+		GetBonePosition( pbox->bone, position, angles );
+
+		if ( !monocolor )
+		{
+			int j = (pbox->group % 8);
+			r = ( int ) ( 255.0f * hullcolor[j][0] );
+			g = ( int ) ( 255.0f * hullcolor[j][1] );
+			b = ( int ) ( 255.0f * hullcolor[j][2] );
+		}
+
+		debugoverlay->AddBoxOverlay( position, pbox->bbmin, pbox->bbmax, angles, r, g, b, 0 ,duration );
+	}
+}
 
 void C_BaseAnimating::DrawHitboxes( Vector position[MAXSTUDIOBONES], QAngle angles[MAXSTUDIOBONES], float duration /*= 0.0f*/, Color color /*= Color( 255, 255, 255, 127 )*/ )
 {
@@ -6127,6 +6148,8 @@ void C_BaseAnimating::AddToClientSideAnimationList()
 	clientanimating_t list( this, 0 );
 	m_ClientSideAnimationListHandle = g_ClientSideAnimationList.AddToTail( list );
 	ClientSideAnimationChanged();
+
+	UpdateRelevantInterpolatedVars();
 }
 
 void C_BaseAnimating::RemoveFromClientSideAnimationList()
@@ -6159,6 +6182,8 @@ void C_BaseAnimating::RemoveFromClientSideAnimationList()
 
 	// Invalidate our handle no matter what.
 	m_ClientSideAnimationListHandle = INVALID_CLIENTSIDEANIMATION_LIST_HANDLE;
+
+	UpdateRelevantInterpolatedVars();
 }
 
 

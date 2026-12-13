@@ -148,7 +148,7 @@ public:
 	// base model functionality
 	float		  ClampCycle( float cycle, bool isLooping );
 	virtual void GetPoseParameters( CStudioHdr *pStudioHdr, float poseParameter[MAXSTUDIOPOSEPARAM] );
-	virtual void BuildTransformations( CStudioHdr *pStudioHdr, Vector *pos, Quaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed, float currentTime );
+	virtual void BuildTransformations( CStudioHdr *pStudioHdr, Vector *pos, Quaternion q[], const matrix3x4_t& cameraTransform, int boneMask, CBoneBitList &boneComputed );
 	virtual void ApplyBoneMatrixTransform( matrix3x4_t& transform );
  	virtual int	VPhysicsGetObjectList( IPhysicsObject **pList, int listMax );
 
@@ -192,7 +192,7 @@ public:
 	virtual	void StandardBlendingRules( CStudioHdr *pStudioHdr, Vector pos[], Quaternion q[], float currentTime, int boneMask );
 	void UnragdollBlend( CStudioHdr *hdr, Vector pos[], Quaternion q[], float currentTime );
 
-	void MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, float currentTime, Vector pos[], Quaternion q[] );
+	void MaintainSequenceTransitions( IBoneSetup &boneSetup, float flCycle, Vector pos[], Quaternion q[] );
 	virtual void AccumulateLayers( IBoneSetup &boneSetup, Vector pos[], Quaternion q[], float currentTime );
 
 	virtual void ChildLayerBlend( Vector pos[], Quaternion q[], float currentTime, int boneMask );
@@ -373,6 +373,7 @@ public:
 	int								GetHitboxSet( void );
 	char const						*GetHitboxSetName( void );
 	int								GetHitboxSetCount( void );
+	void							DrawClientHitboxes( float duration = 0.0f, bool monocolor = false );
 	void							DrawHitboxes( Vector position[MAXSTUDIOBONES], QAngle angles[MAXSTUDIOBONES], float duration = 0.0f, Color color = Color( 255, 255, 255, 127 ) );
 	void							DrawHitboxes( float duration = 0.0f, Color color = Color( 255, 255, 255, 127 ) );
 	void							DrawHitboxes( Vector positions[MAXSTUDIOBONES], QAngle angles[MAXSTUDIOBONES], int numBones, const int boneMap[MAXSTUDIOBONES], float duration, Color color );
@@ -643,7 +644,6 @@ private:
 	virtual void					OnModelLoadComplete( const model_t* pModel );
 
 private:
-	void StudioFrameAdvanceInternal( CStudioHdr *pStudioHdr, float flInterval );
 	void							LockStudioHdr();
 	void							UnlockStudioHdr();
 	mutable CStudioHdr				*m_pStudioHdr;
@@ -651,7 +651,6 @@ private:
 	CThreadFastMutex				m_StudioHdrInitLock;
 
 public:
-	bool m_bForceSequenceTransitions;
 
 public:
 	virtual void Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity );
