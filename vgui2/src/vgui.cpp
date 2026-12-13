@@ -151,6 +151,7 @@ public:
 
 	virtual void AddTickSignal(VPANEL panel, int intervalMilliseconds = 0);
 	virtual void AddTickSignalToHead( VPANEL panel, int intervalMilliseconds = 0 ) OVERRIDE;
+	virtual IVEngineClient *GetEngineClient() OVERRIDE;
 	virtual void RemoveTickSignal(VPANEL panel );
 
 
@@ -1132,6 +1133,9 @@ void vgui::vgui_strcpy(char* dst,int dstLen,const char* src)
 //-----------------------------------------------------------------------------
 // Here's where the app systems get to learn about each other 
 //-----------------------------------------------------------------------------
+// Cached at Connect for retail IVGui slot 30 (GetEngineClient).
+static IVEngineClient *s_pCachedEngineClient = NULL;
+
 bool CVGui::Connect( CreateInterfaceFn factory )
 {
 	if ( !BaseClass::Connect( factory ) )
@@ -1143,7 +1147,20 @@ bool CVGui::Connect( CreateInterfaceFn factory )
 		return false;
 	}
 
+	// Retail Connect also requires/caches VEngineClient014 (slot 30 source).
+	s_pCachedEngineClient = (IVEngineClient *)factory( "VEngineClient014", NULL );
+	if ( !s_pCachedEngineClient )
+	{
+		Warning( "IVGui unable to connect to required interfaces!\n" );
+		return false;
+	}
+
 	return VGui_InternalLoadInterfaces( &factory, 1 );
+}
+
+IVEngineClient *CVGui::GetEngineClient()
+{
+	return s_pCachedEngineClient;
 }
 
 void CVGui::Disconnect()
