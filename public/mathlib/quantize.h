@@ -68,16 +68,23 @@ void PrintSamples(struct Sample const *s, int nsamples, int ndims);
 
 struct QuantizedValue *FindQNode(struct QuantizedValue const *q, int32 code);
 
+// Sample stride, rounded up to 8-byte alignment (see SetNDims in
+// quantize.cpp): keep in sync with that computation.
+inline int SampleStride( int nd )
+{
+	return (int)( ( sizeof( struct Sample ) + (nd-1) + 7 ) & ~7 );
+}
+
 inline struct Sample *NthSample(struct Sample *s, int i, int nd)
 {
 	uint8 *r=(uint8 *) s;
-	r+=i*(sizeof(*s)+(nd-1));
+	r+=i*SampleStride(nd);
 	return (struct Sample *) r;
 }
 
 inline struct Sample *AllocSamples(int ns, int nd)
 {
-	size_t size5=(sizeof(struct Sample)+(nd-1))*ns;
+	size_t size5=(size_t)SampleStride(nd)*ns;
 	void *ret=new uint8[size5];
 	memset(ret,0,size5);
 	for(int i=0;i<ns;i++)

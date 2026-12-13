@@ -63,7 +63,7 @@ void FreeQuantization(struct QuantizedValue *t)
 		FreeQuantization(t->Children[0]);
 		FreeQuantization(t->Children[1]);
 		delete[] t->Sums;
-		delete[] t;
+		delete t; // allocated by scalar new in AllocQValue (was delete[], alloc/dealloc mismatch)
 	}
 }
 
@@ -102,7 +102,10 @@ static int sortlong(void const *a, void const *b)
 
 static void SetNDims(int n)
 {
-	current_ssize=sizeof(struct Sample)+(n-1);
+	// Stride rounded to 8-byte alignment: an unpadded stride (35B at
+	// ndims=4) misaligns every Sample after the first (int32/pointer
+	// members read at odd addresses; UBSan-verified).
+	current_ssize=(sizeof(struct Sample)+(n-1)+7)&~7;
 	current_ndims=n;
 }
 
