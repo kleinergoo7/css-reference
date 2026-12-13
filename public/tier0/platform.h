@@ -1109,6 +1109,14 @@ inline T QWordSwapC( T dw )
 #define VALVE_LITTLE_ENDIAN 1
 #endif
 
+// PLAT_LITTLE_ENDIAN is the spelling tier0/threadtools.h tests for the
+// CThreadSpinRWLock bit layout; it was never defined anywhere, so the
+// big-endian field order was always selected (IsLockedForRead/Write
+// swapped on little-endian targets).
+#if defined(VALVE_LITTLE_ENDIAN) && !defined(PLAT_LITTLE_ENDIAN)
+#define PLAT_LITTLE_ENDIAN 1
+#endif
+
 #if defined( _SGI_SOURCE ) || defined( _X360 )
 #define	VALVE_BIG_ENDIAN 1
 #endif

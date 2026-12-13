@@ -1431,6 +1431,12 @@ private:
 	uint32_t				m_bInitalized;
 	uint32_t						m_semaCount;
 #endif
+#if defined(POSIX) && !defined(_PS3)
+	// POSIX implementation storage (the inherited POSIX m_Mutex/m_Condition
+	// sync-object members are used as the internal wait queue).
+	int32					m_nSemaphoreCount;
+	int32					m_nSemaphoreMax;
+#endif
 };
 
 #if defined( _WIN32 )

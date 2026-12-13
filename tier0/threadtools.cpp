@@ -1297,7 +1297,11 @@ bool CThreadEvent::Set()
    pthread_mutex_lock( &m_Mutex );
 	m_cSet = 1;
 	m_bWakeForEvent = true;
-    int ret = pthread_cond_signal( &m_Condition );
+	// Manual-reset events must wake ALL waiters (they all observe the set
+	// state); auto-reset wakes one. pthread_cond_signal woke only one
+	// manual waiter, leaving others to sleep until their own timeouts.
+    int ret = m_bManualReset ? pthread_cond_broadcast( &m_Condition )
+                             : pthread_cond_signal( &m_Condition );
    pthread_mutex_unlock( &m_Mutex );
    return ret == 0;
 #endif
@@ -1611,6 +1615,7 @@ bool CThreadSemaphore::Release( int32 releaseCount, int32 *pPreviousCount )
 #endif
 }
 
+
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
@@ -1629,6 +1634,8 @@ bool CThreadFullMutex::Release()
 #ifdef THRDTOOL_DEBUG
    AssertUseable();
 #endif
+
+
    return ( ReleaseMutex( m_hSyncObject ) != 0 );
 }
 
@@ -1637,6 +1644,91 @@ bool CThreadFullMutex::Release()
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
+
+#if defined(POSIX) && !defined(_PS3)
+//-----------------------------------------------------------------------------
+// CThreadSemaphore (POSIX implementation)
+// Mutex+condition counting semaphore with the Win32 API semantics above:
+// Wait decrements the count by one on success; Release increments by
+// releaseCount (failing without change if maxValue would be exceeded when
+// maxValue > 0) and optionally reports the previous count.
+//-----------------------------------------------------------------------------
+
+CThreadSemaphore::CThreadSemaphore( int32 initialValue, int32 maxValue )
+{
+	AssertMsg( maxValue > 0, "Invalid max value for semaphore" );
+	AssertMsg( initialValue >= 0 && initialValue <= maxValue, "Invalid initial value for semaphore" );
+
+	pthread_mutexattr_t Attr;
+	pthread_mutexattr_init( &Attr );
+	pthread_mutex_init( &m_Mutex, &Attr );
+	pthread_mutexattr_destroy( &Attr );
+	pthread_cond_init( &m_Condition, NULL );
+	m_bInitalized = true;
+	m_nSemaphoreCount = initialValue;
+	m_nSemaphoreMax = maxValue;
+}
+
+bool CThreadSemaphore::Wait( uint32 dwTimeout )
+{
+	pthread_mutex_lock( &m_Mutex );
+	if ( dwTimeout == TT_INFINITE )
+	{
+		while ( m_nSemaphoreCount == 0 )
+		{
+			pthread_cond_wait( &m_Condition, &m_Mutex );
+		}
+	}
+	else
+	{
+		struct timespec deadline;
+		clock_gettime( CLOCK_REALTIME, &deadline );
+		deadline.tv_sec += dwTimeout / 1000;
+		deadline.tv_nsec += (long)( dwTimeout % 1000 ) * 1000000L;
+		if ( deadline.tv_nsec >= 1000000000L )
+		{
+			deadline.tv_nsec -= 1000000000L;
+			deadline.tv_sec++;
+		}
+		while ( m_nSemaphoreCount == 0 )
+		{
+			int ret = pthread_cond_timedwait( &m_Condition, &m_Mutex, &deadline );
+			if ( ret == ETIMEDOUT )
+			{
+				pthread_mutex_unlock( &m_Mutex );
+				return false;
+			}
+		}
+	}
+	m_nSemaphoreCount--;
+	pthread_mutex_unlock( &m_Mutex );
+	return true;
+}
+
+bool CThreadSemaphore::Release( int32 releaseCount, int32 *pPreviousCount )
+{
+	pthread_mutex_lock( &m_Mutex );
+	int32 previous = m_nSemaphoreCount;
+	if ( m_nSemaphoreMax > 0 && previous + releaseCount > m_nSemaphoreMax )
+	{
+		pthread_mutex_unlock( &m_Mutex );
+		return false; // would exceed maxValue (Win32 ReleaseSemaphore semantics)
+	}
+	m_nSemaphoreCount = previous + releaseCount;
+	if ( pPreviousCount )
+	{
+		*pPreviousCount = previous;
+	}
+	// Wake one waiter per released unit (broadcast is equivalent; waiters
+	// re-check the count under the mutex).
+	for ( int i = 0; i < releaseCount; i++ )
+	{
+		pthread_cond_signal( &m_Condition );
+	}
+	pthread_mutex_unlock( &m_Mutex );
+	return true;
+}
+#endif // POSIX CThreadSemaphore
 
 #if defined( WIN32 ) || defined( _PS3 ) || defined( _OSX ) || defined (_LINUX) || defined(PLATFORM_BSD)
 #if !defined(_PS3)
@@ -1922,6 +2014,13 @@ void *ThreadInterlockedExchangePointer( void * volatile *pDest, void *value )
 
 void *ThreadInterlockedCompareExchangePointer( void * volatile *p, void *value, void *comparand ) {
 	return (void *)( ( intp )ThreadInterlockedCompareExchange64( reinterpret_cast<intp volatile *>(p), reinterpret_cast<intp>(value), reinterpret_cast<intp>(comparand) ) );
+}
+
+// Was missing in the PLATFORM_64BITS branch (declared in threadtools.h:430,
+// undefined symbol on 64-bit Linux).
+bool ThreadInterlockedAssignPointerIf( void * volatile *pDest, void *value, void *comperand )
+{
+	return __sync_bool_compare_and_swap( pDest, comperand, value );
 }
 #endif
 

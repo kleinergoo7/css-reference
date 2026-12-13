@@ -633,7 +633,11 @@ void CCommandLine::SetParm( int nIndex, char const *pParm )
 		{
 			if ( m_ppParms[nIndex] )
 				delete[] m_ppParms[nIndex];
-			m_ppParms[nIndex] = strdup( pParm );
+			// delete[]-allocated copy: parms are freed with delete[] in
+			// CleanUpParms/SetParm, so strdup (malloc) here was an
+			// alloc/dealloc mismatch (ASan-verified).
+			m_ppParms[nIndex] = new char[ strlen( pParm ) + 1 ];
+			strcpy( m_ppParms[nIndex], pParm );
 		}
 
 	}
