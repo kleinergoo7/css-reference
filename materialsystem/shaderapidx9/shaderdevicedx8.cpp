@@ -1062,6 +1062,18 @@ bool CShaderDeviceMgrDx8::ComputeCapsFromD3D( HardwareCaps_t *pCaps, int nAdapte
 		bSupportsInteger16Textures &&
 		pCaps->m_SupportsSRGB;
 
+	// OpenGL (ToGL): retail's shipped ToGL reports no integer-16 HDR
+	// support, so retail runs HDR_TYPE_NONE/FLOAT here (nominal white
+	// lightmap = 1.0). Our ToGL reports int16 textures, selecting
+	// HDR_TYPE_INTEGER, whose 1/16 nominal white-lightmap texel darkens
+	// every white-page (no-lightmap) surface ~0.6x (verified vs retail
+	// -gl capture, ingame_spawn scene). Match retail: slam off for GL,
+	// mirroring the SM3.0 slam above.
+	if ( IsOpenGL() )
+	{
+		bSupportsIntegerHDR = false;
+	}
+
 	// Do we have everything necessary to run with float HDR?
 	bool bSupportsFloatHDR = pCaps->m_SupportsShaderModel_3_0 &&
 		//		(caps.Caps3 & D3DCAPS3_ALPHA_FULLSCREEN_FLIP_OR_DISCARD) &&
