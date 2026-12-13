@@ -41,6 +41,9 @@ public:
 	// Implements ICommandLine
 	virtual void		CreateCmdLine( const char *commandline  );
 	virtual void		CreateCmdLine( int argc, char **argv );
+	virtual char		**GetArgv();
+	virtual void		CreateCmdLine( const char *commandline, bool bLoadFromFile );
+	virtual void		CreateCmdLine( int argc, char **argv, bool bLoadFromFile );
 	virtual const char	*GetCmdLine( void ) const;
 	virtual	const char	*CheckParm( const char *psz, const char **ppszValue = 0 ) const;
 	// A bool return of whether param exists, useful for just checking if param that is just a flag is set
@@ -122,8 +125,8 @@ CCommandLine::~CCommandLine( void )
 //-----------------------------------------------------------------------------
 void CCommandLine::LoadParametersFromFile( const char *&pSrc, char *&pDst, int maxDestLen, bool bInQuotes )
 {
-	// Suck out the file name
-	char szFileName[ _MAX_PATH ];
+	// Suck out the file name (retail cap is a 0x1000 buffer, loop <0xfff)
+	char szFileName[ 4096 ];
 	char *pOut;
 	char *pDestStart = pDst;
 
@@ -142,7 +145,7 @@ void CCommandLine::LoadParametersFromFile( const char *&pSrc, char *&pDst, int m
 	while ( *pSrc && *pSrc != terminatingChar )
 	{
 		*pOut++ = *pSrc++;
-		if ( (pOut - szFileName) >= (_MAX_PATH-1) )
+		if ( (pOut - szFileName) >= (4096-1) )
 			break;
 	}
 
@@ -189,7 +192,17 @@ void CCommandLine::LoadParametersFromFile( const char *&pSrc, char *&pDst, int m
 //-----------------------------------------------------------------------------
 // Creates a command line from the arguments passed in
 //-----------------------------------------------------------------------------
+char **CCommandLine::GetArgv()
+{
+	return m_ppParms;
+}
+
 void CCommandLine::CreateCmdLine( int argc, char **argv )
+{
+	CreateCmdLine( argc, argv, true );
+}
+
+void CCommandLine::CreateCmdLine( int argc, char **argv, bool bLoadFromFile )
 {
 	char cmdline[ 2048 ];
 	cmdline[ 0 ] = 0;
@@ -215,7 +228,7 @@ void CCommandLine::CreateCmdLine( int argc, char **argv )
 		space = " ";
 	}
 
-	CreateCmdLine( cmdline );
+	CreateCmdLine( cmdline, bLoadFromFile );
 }
 
 
@@ -225,6 +238,11 @@ void CCommandLine::CreateCmdLine( int argc, char **argv )
 //  from a file instead of the command line
 //-----------------------------------------------------------------------------
 void CCommandLine::CreateCmdLine( const char *commandline )
+{
+	CreateCmdLine( commandline, true );
+}
+
+void CCommandLine::CreateCmdLine( const char *commandline, bool bLoadFromFile )
 {
 	if ( m_pszCmdLine )
 	{
@@ -251,7 +269,7 @@ void CCommandLine::CreateCmdLine( const char *commandline )
 			}
 		}
 
-		if ( *pSrc == '@' )
+		if ( *pSrc == '@' && bLoadFromFile )
 		{
 			if ( pSrc == commandline || (!bInQuotes && isspace( pSrc[-1] )) || (bInQuotes && pSrc == pInQuotesStart) )
 			{
