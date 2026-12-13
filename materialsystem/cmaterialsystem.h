@@ -573,6 +573,7 @@ public:
 	MaterialLock_t							Lock();
 	void									Unlock( MaterialLock_t );
 	CMatCallQueue *							GetRenderCallQueue();
+	virtual int						GetMaterialSystemInt149Placeholder() OVERRIDE;
 	ThreadId_t									GetRenderThreadId() const { return m_nRenderThreadID; }
 	void									UnbindMaterial( IMaterial *pMaterial );
 

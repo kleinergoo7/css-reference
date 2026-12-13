@@ -212,7 +212,16 @@ public:
 	virtual bool CanUseEditorMaterials() const = 0;
 	virtual const char *GetForcedTextureLoadPathID() = 0;
 
-	virtual CMatCallQueue *GetRenderCallQueue() = 0;
+	// RETAIL SLOT 149 — placeholder name. Semantics unidentified: zero
+	// proven retail callers (materialsystem/engine/client scans); stub
+	// TLS-forwards to ctx223 (EndFrame forwarder) and returns 0 when no
+	// render context exists. Return type/args INFERRED from that path.
+	virtual int						GetMaterialSystemInt149Placeholder() = 0;
+
+	// E4 (2026-12-13): demoted from virtual — retail has no
+	// GetRenderCallQueue slot (was harness148). Non-virtual; defined in
+	// cmaterialsystem.cpp via the sole implementation. See PARITY_MATRIX.
+	CMatCallQueue *					GetRenderCallQueue();
 
 	virtual void UnbindMaterial( IMaterial *pMaterial ) = 0;
 	virtual ThreadId_t GetRenderThreadId() const = 0 ;

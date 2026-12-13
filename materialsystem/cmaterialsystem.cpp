@@ -5069,6 +5069,22 @@ CMatCallQueue *CMaterialSystem::GetRenderCallQueue()
 	return pRenderContext ? pRenderContext->GetCallQueueInternal() : NULL;
 }
 
+CMatCallQueue *IMaterialSystemInternal::GetRenderCallQueue()
+{
+	// E4: non-virtual demotion. g_pInternalMaterialSystem is only ever
+	// &g_MaterialSystem — CMaterialSystem is the sole
+	// IMaterialSystemInternal implementation (census 2026-12-13).
+	return static_cast< CMaterialSystem * >( g_pInternalMaterialSystem )->GetRenderCallQueue();
+}
+
+int CMaterialSystem::GetMaterialSystemInt149Placeholder()
+{
+	// PLACEHOLDER (retail slot149): zero proven retail callers; retail
+	// stub returns 0 when no render context. Never dispatched by
+	// harness code today; do not guess semantics.
+	return 0;
+}
+
 void CMaterialSystem::UnbindMaterial( IMaterial *pMaterial )
 {
 	Assert( (pMaterial == NULL) || ((IMaterialInternal *)pMaterial)->IsRealTimeVersion() );
