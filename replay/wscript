@@ -77,6 +77,13 @@ def build(bld):
 		'../common/netmessages.cpp',
 	]
 
+	# VPC excludes cl_* files plus imageutils.cpp/replay_reconstructor.cpp
+	# from dedicated builds ([!$DEDICATED] in replay.vpc): they reference
+	# client-only symbols (g_pEngineClient, client replay context).
+	if bld.env.DEDICATED:
+		source = [s for s in source if not os.path.basename(s).startswith('cl_')
+			and os.path.basename(s) not in ('imageutils.cpp', 'replay_reconstructor.cpp')]
+
 	includes = [
 		'.',
 		'common',
