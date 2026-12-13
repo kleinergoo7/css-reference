@@ -924,6 +924,14 @@ public:
 	// Returns true on successfully retrieve case-sensitive full path, otherwise false
 	// Prefer using the GetCaseCorrectFullPath template wrapper to calling this directly
 	virtual bool			GetCaseCorrectFullPath_Ptr( const char *pFullPath, OUT_Z_CAP( maxLenInChars ) char *pDest, int maxLenInChars ) = 0;
+
+	// Retail-only slots 113/114 (verified 2026-12-13 by decompilation of
+	// retail filesystem_stdio.so): byte setter/getter on one bool member
+	// (retail this+0x4c8). Method NAMES are unrecoverable from the binary
+	// (no strings/RTTI evidence) — these names are placeholders flagging
+	// the slot; semantics (store/load one bool) are [binary]-verified.
+	virtual void			SetBoolFlag113( bool bValue ) = 0;
+	virtual bool			GetBoolFlag113() const = 0;
 	template <size_t maxLenInChars> bool GetCaseCorrectFullPath( const char *pFullPath, OUT_Z_ARRAY char( &pDest )[maxLenInChars] )
 	{
 		return GetCaseCorrectFullPath_Ptr( pFullPath, pDest, (int)maxLenInChars );

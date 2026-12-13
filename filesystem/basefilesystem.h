@@ -294,6 +294,8 @@ public:
 	virtual const char			*GetLocalPath( const char *pFileName, OUT_Z_CAP(maxLenInChars) char *pDest, int maxLenInChars );
 	virtual bool				FullPathToRelativePath( const char *pFullpath, OUT_Z_CAP(maxLenInChars) char *pDest, int maxLenInChars );
 	virtual bool				GetCaseCorrectFullPath_Ptr( const char *pFullPath, OUT_Z_CAP(maxLenInChars) char *pDest, int maxLenInChars );
+	virtual void				SetBoolFlag113( bool bValue );
+	virtual bool				GetBoolFlag113() const;
 
 	// removes a file from disk
 	virtual void				RemoveFile( char const* pRelativePath, const char *pathID );
@@ -768,6 +770,7 @@ protected:
 
 	FileWarningLevel_t			m_fwLevel;
 	void						(*m_pfnWarning)( PRINTF_FORMAT_STRING const char *fmt, ... );
+	bool						m_bBoolFlag113;	// retail slots 113/114 backing byte (retail this+0x4c8; names unrecovered)
 
 	FILE						*Trace_FOpen( const char *filename, const char *options, unsigned flags, int64 *size );
 	void						Trace_FClose( FILE *fp );

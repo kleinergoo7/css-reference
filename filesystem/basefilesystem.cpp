@@ -308,6 +308,7 @@ CBaseFileSystem::CBaseFileSystem()
 	g_pFullFileSystem = this;
 
 	m_WhitelistFileTrackingEnabled = -1;
+	m_bBoolFlag113 = false;
 
 	// If this changes then FileNameHandleInternal_t/FileNameHandle_t needs to be fixed!!!
 	Assert( sizeof( CUtlSymbol ) == sizeof( short ) );
@@ -4569,6 +4570,16 @@ bool CBaseFileSystem::FullPathToRelativePath( const char *pFullPath, OUT_Z_CAP(m
 //-----------------------------------------------------------------------------
 // Returns true on successfully retrieve case-sensitive full path, otherwise false
 //-----------------------------------------------------------------------------
+void CBaseFileSystem::SetBoolFlag113( bool bValue )
+{
+	m_bBoolFlag113 = bValue;
+}
+
+bool CBaseFileSystem::GetBoolFlag113() const
+{
+	return m_bBoolFlag113;
+}
+
 bool CBaseFileSystem::GetCaseCorrectFullPath_Ptr( const char *pFullPath, OUT_Z_CAP(maxLenInChars) char *pDest, int maxLenInChars )
 {
 	CHECK_DOUBLE_SLASHES( pFullPath );
