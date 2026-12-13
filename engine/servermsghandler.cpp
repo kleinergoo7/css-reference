@@ -168,6 +168,7 @@ void CClientState::PacketStart( int incoming_sequence, int outgoing_acknowledged
 {
 	// Ack'd incoming messages.
 	m_nCurrentSequence = incoming_sequence;
+	command_ack = outgoing_acknowledged;
 }
 
 
@@ -180,6 +181,29 @@ void CClientState::PacketEnd()
 
 	// Play any sounds we received this packet
 	CL_DispatchSounds();
+
+	
+	// Did we get any messages this tick (i.e., did we call PreEntityPacketReceived)?
+	if ( GetServerTickCount() != m_nDeltaTick )
+		return;
+
+	// How many commands total did we run this frame
+	int commands_acknowledged = command_ack - last_command_ack;
+
+//	COM_Log( "cl.log", "Server ack'd %i commands this frame\n", commands_acknowledged );
+
+	//Msg( "%i/%i CL_PostReadMessages:  last ack %i most recent %i acked %i commands\n", 
+	//	host_framecount, cl.tickcount,
+	//	cl.last_command_ack, 
+	//	cl.netchan->outgoing_sequence - 1,
+	//	commands_acknowledged );
+
+	// Highest command parsed from messages
+	last_command_ack = command_ack;
+	
+	// Let prediction copy off pristine data and report any errors, etc.
+	g_pClientSidePrediction->PostNetworkDataReceived( commands_acknowledged );
+
 
 #ifndef _XBOX
 	demoaction->DispatchEvents();

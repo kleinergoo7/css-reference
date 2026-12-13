@@ -97,7 +97,6 @@ static C_BaseEntity *FindPredictableByGameClass( const char *classname )
 // Purpose: 
 //-----------------------------------------------------------------------------
 CPrediction::CPrediction( void )
- : m_saveVars( true )
 {
 #if !defined( NO_ENTITY_PREDICTION )
 	m_bInPrediction = false;
@@ -134,7 +133,7 @@ void CPrediction::Shutdown( void )
 // Purpose: 
 //-----------------------------------------------------------------------------
 
-void CPrediction::CheckError( int nCmdSequencesAck )
+void CPrediction::CheckError( int commands_acknowledged )
 {
 #if !defined( NO_ENTITY_PREDICTION )
 	C_BasePlayer	*player;
@@ -161,36 +160,36 @@ void CPrediction::CheckError( int nCmdSequencesAck )
 
 	origin = player->GetNetworkOrigin();
 		
-	const void *slot = player->GetPredictedFrame( nCmdSequencesAck );
+	const void *slot = player->GetPredictedFrame( commands_acknowledged - 1 );
 	if ( !slot )
 		return;
 
 	// Find the origin field in the database
 	typedescription_t *td = FindFieldByName( "m_vecNetworkOrigin", player->GetPredDescMap() );
+	Assert( td );
+	if ( !td )
+		return;
 
-	Vector predicted_origin( vec3_origin );
+	Vector predicted_origin;
 
-	if (td)
-		memcpy( (Vector *)&predicted_origin, (Vector *)( (byte *)slot + td->fieldOffset[ PC_DATA_PACKED ] ), sizeof( Vector ) );
-
+	memcpy( (Vector *)&predicted_origin, (Vector *)( (byte *)slot + td->fieldOffset[ PC_DATA_PACKED ] ), sizeof( Vector ) );
+	
 	// Compare what the server returned with what we had predicted it to be
 	VectorSubtract ( predicted_origin, origin, delta );
 
 	len = VectorLength( delta );
+	if (len > MAX_PREDICTION_ERROR )
+	{	
+		// A teleport or something, clear out error
+		len = 0;
+	}
+	else
+	{
+		if ( len > MIN_PREDICTION_EPSILON )
+		{
+			player->NotePredictionError( delta );
 
-	// if (len > MAX_PREDICTION_ERROR )
-	// {	
-	// 	// A teleport or something, clear out error
-	// 	len = 0;
-	// }
-	// else
-	// {
-	// 	if ( len > MIN_PREDICTION_EPSILON )
-	// 	{
-	// 		// player->NotePredictionError( delta );
-
-			static constexpr float coordTolerance = 2.0f / (float)( 1 << COORD_FRACTIONAL_BITS );
-			if ( cl_showerror.GetInt() >= 1 && len >= coordTolerance )
+			if ( cl_showerror.GetInt() >= 1 )
 			{
 				con_nprint_t np;
 				np.fixed_width_font = true;
@@ -202,8 +201,8 @@ void CPrediction::CheckError( int nCmdSequencesAck )
 
 				engine->Con_NXPrintf( &np, "pred error %6.3f units (%6.3f %6.3f %6.3f)", len, delta.x, delta.y, delta.z );
 			}
-	// 	}
-	// }
+		}
+	}
 #endif
 }
 
@@ -295,15 +294,18 @@ void CPrediction::OnReceivedUncompressedPacket( void )
 //			current_world_update_packet - 
 // Output : void CPrediction::PreEntityPacketReceived
 //-----------------------------------------------------------------------------
-void CPrediction::PreEntityPacketReceived ( int nCmdSequencesAck )
+void CPrediction::PreEntityPacketReceived ( int commands_acknowledged, int current_world_update_packet )
 {
 #if !defined( NO_ENTITY_PREDICTION )
 #if defined( _DEBUG )
 	char sz[ 32 ];
-	Q_snprintf( sz, sizeof( sz ), "preentitypacket%d", nCmdSequencesAck );
+	Q_snprintf( sz, sizeof( sz ), "preentitypacket%d", commands_acknowledged );
 	PREDICTION_TRACKVALUECHANGESCOPE( sz );
 #endif
 	VPROF( "CPrediction::PreEntityPacketReceived" );
+
+	// Cache off incoming packet #
+	m_nIncomingPacketNumber = current_world_update_packet;
 
 	// Don't screw up memory of current player from history buffers if not filling in history buffers
 	//  during prediction!!!
@@ -330,9 +332,14 @@ void CPrediction::PreEntityPacketReceived ( int nCmdSequencesAck )
 		if ( !ent->GetPredictable() )
 			continue;
 
-		ent->PreEntityPacketReceived( nCmdSequencesAck );
+		ent->PreEntityPacketReceived( commands_acknowledged );
 	}
 #endif
+}
+
+int CPrediction::GetIncomingPacketNumber( void ) const
+{
+	return m_nIncomingPacketNumber;
 }
 
 //-----------------------------------------------------------------------------
@@ -416,14 +423,15 @@ bool CPrediction::ShouldDumpEntity( C_BaseEntity *ent )
 // Input  : error_check - 
 //			last_predicted - 
 //-----------------------------------------------------------------------------
-void CPrediction::PostNetworkDataReceived( int nCmdSequencesAck )
+void CPrediction::PostNetworkDataReceived( int commands_acknowledged )
 {
 #if !defined( NO_ENTITY_PREDICTION )
 	VPROF( "CPrediction::PostNetworkDataReceived" );
 
+	bool error_check = ( commands_acknowledged > 0 ) ? true : false;
 #if defined( _DEBUG )
 	char sz[ 32 ];
-	Q_snprintf( sz, sizeof( sz ), "postnetworkdata%d", nCmdSequencesAck );
+	Q_snprintf( sz, sizeof( sz ), "postnetworkdata%d", commands_acknowledged );
 	PREDICTION_TRACKVALUECHANGESCOPE( sz );
 #endif
 #ifndef _XBOX
@@ -432,8 +440,9 @@ void CPrediction::PostNetworkDataReceived( int nCmdSequencesAck )
 	//Msg( "%i/%i ack %i commands/slot\n",
 	//	gpGlobals->framecount,
 	//	gpGlobals->tickcount,
-	//	nCmdSequencesAck - 1 );
+	//	commands_acknowledged - 1 );
 
+	m_nServerCommandsAcknowledged += commands_acknowledged;
 	m_bPreviousAckHadErrors = false;
 
 	bool entityDumped = false;
@@ -469,7 +478,7 @@ void CPrediction::PostNetworkDataReceived( int nCmdSequencesAck )
 
 			if ( ent->GetPredictable() )
 			{
-				if ( ent->PostNetworkDataReceived( nCmdSequencesAck ) )
+				if ( ent->PostNetworkDataReceived( m_nServerCommandsAcknowledged ) )
 				{
 					m_bPreviousAckHadErrors = true;
 				}
@@ -513,12 +522,13 @@ void CPrediction::PostNetworkDataReceived( int nCmdSequencesAck )
 				}
 			}
 #ifndef _XBOX
-			if (!entityDumped &&
+			if ( error_check && 
+				!entityDumped &&
 				dump &&
 				ShouldDumpEntity( ent ) )
 			{
 				entityDumped = true;
-				dump->DumpEntity( ent, nCmdSequencesAck );
+				dump->DumpEntity( ent, m_nServerCommandsAcknowledged );
 			}
 #endif
 		}
@@ -550,13 +560,16 @@ void CPrediction::PostNetworkDataReceived( int nCmdSequencesAck )
 			}
 		}
 
-		CheckError( nCmdSequencesAck );
+		if ( error_check )
+		{
+			CheckError( m_nServerCommandsAcknowledged );
+		}
 	}
 
 	// Can also look at regular entities
 #ifndef _XBOX
 	int dumpentindex = cl_predictionentitydump.GetInt();
-	if ( dump && !entityDumped && dumpentindex != -1 )
+	if ( dump && error_check && !entityDumped && dumpentindex != -1 )
 	{
 		int last_entity = ClientEntityList().GetHighestEntityIndex();
 		if ( dumpentindex >= 0 && dumpentindex <= last_entity )
@@ -564,7 +577,7 @@ void CPrediction::PostNetworkDataReceived( int nCmdSequencesAck )
 			C_BaseEntity *ent = ClientEntityList().GetBaseEntity( dumpentindex );
 			if ( ent )
 			{
-				dump->DumpEntity( ent, nCmdSequencesAck );
+				dump->DumpEntity( ent, m_nServerCommandsAcknowledged );
 				entityDumped = true;
 			}
 		}
@@ -577,20 +590,19 @@ void CPrediction::PostNetworkDataReceived( int nCmdSequencesAck )
 			ReinitPredictables();
 		}
 
+		m_nCommandsPredicted = 0;
+		m_nServerCommandsAcknowledged = 0;
 		m_nPreviousStartFrame = -1;
 	}
 
 	m_bOldCLPredictValue = cl_predict->GetInt();
 
 #ifndef _XBOX
-	if ( dump && !entityDumped )
+	if ( dump && error_check && !entityDumped )
 	{
 		dump->Clear();
 	}
 #endif
-
-	// Override prediction results with server data, always trust the server no matter what.
-	StorePredictionResults( nCmdSequencesAck );
 #endif
 
 }
@@ -607,17 +619,11 @@ void CPrediction::SetupMove( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper *
 #if !defined( NO_ENTITY_PREDICTION )
 	VPROF( "CPrediction::SetupMove" );
 
-    move->m_bFirstRunOfFunctions = IsFirstTimePredicted();
-
-	move->m_bGameCodeMovedPlayer = false;
-	if ( player->GetPreviouslyPredictedOrigin() != player->GetLocalOrigin() )
-	{
-		move->m_bGameCodeMovedPlayer = true;
-	}
-
-	move->m_nPlayerHandle = player;
+	move->m_bFirstRunOfFunctions = IsFirstTimePredicted();
+	
+	move->m_nPlayerHandle = player->GetClientHandle();
 	move->m_vecVelocity		= player->GetAbsVelocity();
-	move->SetAbsOrigin( player->GetLocalOrigin() );
+	move->SetAbsOrigin( player->GetNetworkOrigin() );
 	move->m_vecOldAngles	= move->m_vecAngles;
 	move->m_nOldButtons		= player->m_Local.m_nOldButtons;
 	move->m_flClientMaxSpeed = player->m_flMaxspeed;
@@ -663,7 +669,7 @@ void CPrediction::SetupMove( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper *
 
 	// Copy constraint information
 	if ( player->m_hConstraintEntity )
-		move->m_vecConstraintCenter = player->m_hConstraintEntity->GetLocalOrigin();
+		move->m_vecConstraintCenter = player->m_hConstraintEntity->GetAbsOrigin();
 	else
 		move->m_vecConstraintCenter = player->m_vecConstraintCenter;
 
@@ -696,28 +702,12 @@ void CPrediction::FinishMove( C_BasePlayer *player, CUserCmd *ucmd, CMoveData *m
 
 	player->m_RefEHandle = move->m_nPlayerHandle;
 
-	player->SetLocalVelocity(move->m_vecVelocity);
+	player->m_vecVelocity = move->m_vecVelocity;
 
 	player->m_vecNetworkOrigin = move->GetAbsOrigin();
 	
 	player->m_Local.m_nOldButtons = move->m_nButtons;
 
-    float pitch = move->m_vecAngles[PITCH];
-
-    if (pitch > 180.0f)
-    {
-        pitch -= 360.0f;
-    }
-
-    pitch = clamp(pitch, -90.f, 90.f);
-
-    move->m_vecAngles[PITCH] = pitch;
-
-	player->SetPoseParameter(player->LookupPoseParameter("body_pitch"), pitch);
-
-    move->m_vecAngles[PITCH] = 0.0f;
-
-    player->SetLocalAngles(move->m_vecAngles);
 
 	// NOTE: Don't copy this.  the movement code modifies its local copy but is not expecting to be authoritative
 	//player->m_flMaxspeed = move->m_flClientMaxSpeed;
@@ -725,8 +715,6 @@ void CPrediction::FinishMove( C_BasePlayer *player, CUserCmd *ucmd, CMoveData *m
 	m_hLastGround = player->GetGroundEntity();
  
 	player->SetLocalOrigin( move->GetAbsOrigin() );
-
-    player->SetPreviouslyPredictedOrigin(move->GetAbsOrigin());
 
 	IClientVehicle *pVehicle = player->GetVehicle();
 	if (pVehicle)
@@ -758,7 +746,7 @@ void CPrediction::StartCommand( C_BasePlayer *player, CUserCmd *cmd )
 	CPredictableId::ResetInstanceCounters();
 
 	player->m_pCurrentCommand = cmd;
-	C_BaseEntity::SetPredictionRandomSeed( static_cast<int>( MD5_PseudoRandom( player->m_nTickBase ) ) );
+	C_BaseEntity::SetPredictionRandomSeed( cmd );
 	C_BaseEntity::SetPredictionPlayer( player );
 #endif
 }
@@ -771,6 +759,10 @@ void CPrediction::FinishCommand( C_BasePlayer *player )
 {
 #if !defined( NO_ENTITY_PREDICTION )
 	VPROF( "CPrediction::FinishCommand" );
+
+	player->m_pCurrentCommand = NULL;
+	C_BaseEntity::SetPredictionRandomSeed( NULL );
+	C_BaseEntity::SetPredictionPlayer( NULL );
 #endif
 }
 
@@ -839,40 +831,7 @@ void CPrediction::RunPostThink( C_BasePlayer *player )
 #endif
 }
 
-void CPrediction::CheckMovingGround( CBasePlayer *player, double frametime )
-{
-#if !defined( NO_ENTITY_PREDICTION )
-	VPROF( "CPrediction::CheckMovingGround()" );
 
-	CBaseEntity	    *groundentity;
-
-	if ( player->GetFlags() & FL_ONGROUND )
-	{
-		groundentity = player->GetGroundEntity();
-		if ( groundentity && ( groundentity->GetFlags() & FL_CONVEYOR) )
-		{
-            Vector vecNewVelocity;
-            groundentity->GetGroundVelocityToApply( vecNewVelocity );
-
-			if ( player->GetFlags() & FL_BASEVELOCITY )
-			{
-				vecNewVelocity += player->GetBaseVelocity();
-			}
-			player->SetBaseVelocity( vecNewVelocity );
-			player->AddFlag( FL_BASEVELOCITY );
-		}
-	}
-
-	if ( !( player->GetFlags() & FL_BASEVELOCITY ) )
-	{
-		// Apply momentum (add in half of the previous frame of velocity first)
-		player->ApplyAbsVelocityImpulse( (1.0 + ( frametime * 0.5 )) * player->GetBaseVelocity() );
-		player->SetBaseVelocity( vec3_origin );
-	}
-
-	player->RemoveFlag( FL_BASEVELOCITY );
-#endif
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: Predicts a single movement command for player
@@ -886,23 +845,16 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	VPROF( "CPrediction::RunCommand" );
 #if defined( _DEBUG )
 	char sz[ 32 ];
-	Q_snprintf( sz, sizeof( sz ), "runcommand%04d", player->m_nTickBase );
+	Q_snprintf( sz, sizeof( sz ), "runcommand%04d", ucmd->command_number );
 	PREDICTION_TRACKVALUECHANGESCOPE( sz );
-    #endif
+#endif
+	StartCommand( player, ucmd );
 
-	gpGlobals->frametime	= m_bEnginePaused ? 0 : TICK_INTERVAL;
+	// Set globals appropriately
 	gpGlobals->curtime		= player->m_nTickBase * TICK_INTERVAL;
+	gpGlobals->frametime	= m_bEnginePaused ? 0 : TICK_INTERVAL;
 
-
-    StartCommand( player, ucmd );
-
-    g_pGameMovement->StartTrackPredictionErrors( player );
-
-	// Copy from command to player unless game .dll has set angle using fixangle
-	// if ( !player->pl.fixangle )
-	{
-		player->SetLocalViewAngles( ucmd->viewangles );
-    }
+	g_pGameMovement->StartTrackPredictionErrors( player );
 
 // TODO
 // TODO:  Check for impulse predicted?
@@ -933,20 +885,17 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	// Get button states
 	player->UpdateButtonState( ucmd->buttons );
 
-	CheckMovingGround( player, gpGlobals->frametime );
+// TODO
+//	CheckMovingGround( player, ucmd->frametime );
 
-	g_pMoveData->m_vecOldAngles = player->pl.v_angle;
+// TODO
+//	g_pMoveData->m_vecOldAngles = player->pl.v_angle;
 
-    // TODO_ENHANCED: this will be implemented with trigger prediction update
-	// // Copy from command to player unless game .dll has set angle using fixangle
-	// if ( player->pl.fixangle == FIXANGLE_NONE )
-	// {
-	// 	player->pl.v_angle = ucmd->viewangles;
-	// }
-	// else if( player->pl.fixangle == FIXANGLE_RELATIVE )
-	// {
-	// 	player->pl.v_angle = ucmd->viewangles + player->pl.anglechange;
-    // }
+	// Copy from command to player unless game .dll has set angle using fixangle
+	// if ( !player->pl.fixangle )
+	{
+		player->SetLocalViewAngles( ucmd->viewangles );
+	}
 
 	// Call standard client pre-think
 	RunPreThink( player );
@@ -982,7 +931,7 @@ void CPrediction::RunCommand( C_BasePlayer *player, CUserCmd *ucmd, IMoveHelper 
 	if ( gpGlobals->frametime > 0 )
 	{
 		player->m_nTickBase++;
-    }
+	}
 #endif
 }
 
@@ -1402,64 +1351,132 @@ void CPrediction::RestoreEntityToPredictedFrame( int predicted_frame )
 //			incoming_acknowledged - 
 // Output : int
 //-----------------------------------------------------------------------------
+void CPrediction::ShiftIntermediateDataForward( int slots_to_remove, int number_of_commands_run )
+{
+#if !defined( NO_ENTITY_PREDICTION )
+	VPROF( "CPrediction::ShiftIntermediateDataForward" );
+	PREDICTION_TRACKVALUECHANGESCOPE( "shift" );
+
+	C_BasePlayer *current = C_BasePlayer::GetLocalPlayer();
+	// No local player object?
+	if ( !current )
+		return;
+
+	// Don't screw up memory of current player from history buffers if not filling in history buffers
+	//  during prediction!!!
+	if ( !cl_predict->GetInt() )
+		return;
+
+	int c = predictables->GetPredictableCount();
+	int i;
+	for ( i = 0; i < c; i++ )
+	{
+		C_BaseEntity *ent = predictables->GetPredictable( i );
+		if ( !ent )
+			continue;
+
+		if ( !ent->GetPredictable() )
+			continue;
+
+		ent->ShiftIntermediateDataForward( slots_to_remove, number_of_commands_run );
+	}
+#endif
+}
+
 int CPrediction::ComputeFirstCommandToExecute( bool received_new_world_update, int incoming_acknowledged, int outgoing_command )
 {
-	// Always skip the first command.
-	int skip = 1;
-
+	int destination_slot = 1;
 #if !defined( NO_ENTITY_PREDICTION )
-	if ( m_bPreviousAckHadErrors || received_new_world_update )
+	int skipahead = 0;
+
+	// If we didn't receive a new update ( or we received an update that didn't ack any new CUserCmds -- 
+	//  so for the player it should be just like receiving no update ), just jump right up to the very 
+	//  last command we created for this very frame since we probably wouldn't have had any errors without 
+	//  being notified by the server of such a case.
+	// NOTE:  received_new_world_update only gets set to false if cl_pred_optimize >= 1
+	if ( !received_new_world_update || !m_nServerCommandsAcknowledged )
 	{
-		// If we had any prediction error or world update, just rollback to the lastest value we know from the server.
-		RestoreEntityToPredictedFrame( incoming_acknowledged );
+		// this is where we would normally start
+		int start = incoming_acknowledged + 1;
+		// outgoing_command is where we really want to start
+		skipahead = MAX( 0, ( outgoing_command - start ) );
+		// Don't start past the last predicted command, though, or we'll get prediction errors
+		skipahead = MIN( skipahead, m_nCommandsPredicted  );
+
+		// Always restore since otherwise we might start prediction using an "interpolated" value instead of a purely predicted value
+		RestoreEntityToPredictedFrame( skipahead - 1 );
+
+		//Msg( "%i/%i no world, skip to %i restore from slot %i\n", 
+		//	gpGlobals->framecount,
+		//	gpGlobals->tickcount,
+		//	skipahead,
+		//	skipahead - 1 );
 	}
 	else
 	{
-		// Skip already predicted commands
-		if ( cl_pred_optimize.GetInt() >= 2 )
+		// Otherwise, there is a second optimization, wherein if we did receive an update, but no
+		//  values differed (or were outside their epsilon) and the server actually acknowledged running
+		//  one or more commands, then we can revert the entity to the predicted state from last frame, 
+		//  shift the # of commands worth of intermediate state off of front the intermediate state array, and
+		//  only predict the usercmd from the latest render frame.
+		if ( cl_pred_optimize.GetInt() >= 2 && 
+			!m_bPreviousAckHadErrors && 
+			m_nCommandsPredicted > 0 && 
+			m_nServerCommandsAcknowledged <= m_nCommandsPredicted )
 		{
-			while ( true )
+			// Copy all of the previously predicted data back into entity so we can skip repredicting it
+			// This is the final slot that we previously predicted
+			RestoreEntityToPredictedFrame( m_nCommandsPredicted - 1 );
+
+			// Shift intermediate state blocks down by # of commands ack'd
+			ShiftIntermediateDataForward( m_nServerCommandsAcknowledged, m_nCommandsPredicted );
+			
+			// Only predict new commands (note, this should be the same number that we could compute
+			//  above based on outgoing_command - incoming_acknowledged - 1
+			skipahead = ( m_nCommandsPredicted - m_nServerCommandsAcknowledged );
+
+			//Msg( "%i/%i optimize2, skip to %i restore from slot %i\n", 
+			//	gpGlobals->framecount,
+			//	gpGlobals->tickcount,
+			//	skipahead,
+			//	m_nCommandsPredicted - 1 );
+		}
+		else
+		{
+			if ( m_bPreviousAckHadErrors )
 			{
-				// Skip the first command.
-				int current_command = incoming_acknowledged + skip;
-
-				// We've caught up to the current command.
-				if ( current_command > outgoing_command )
+				C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
+				
+				// If an entity gets a prediction error, then we want to clear out its interpolated variables
+				// so we don't mix different samples at the same timestamps. We subtract 1 tick interval here because
+				// if we don't, we'll have 3 interpolation entries with the same timestamp as this predicted
+				// frame, so we won't be able to interpolate (which leads to jerky movement in the player when
+				// ANY entity like your gun gets a prediction error).
+				float flPrev = gpGlobals->curtime;
+				gpGlobals->curtime = pLocalPlayer->GetTimeBase() - TICK_INTERVAL;
+				
+				for ( int i = 0; i < predictables->GetPredictableCount(); i++ )
 				{
-					break;
+					C_BaseEntity *entity = predictables->GetPredictable( i );
+					if ( entity )
+					{
+						entity->ResetLatched();
+					}
 				}
 
-				// Can't skip more.
-				if ( skip >= MULTIPLAYER_BACKUP )
-				{
-					break;
-				}
-
-				auto cmd = input->GetUserCmd( current_command );
-
-				if ( !cmd )
-				{
-					break;
-				}
-
-				// If it hasn't been predicted yet, it means that future commands aren't also predicted, we need to
-				// predict from here.
-				if ( !cmd->hasbeenpredicted )
-				{
-					break;
-				}
-
-				skip++;
+				gpGlobals->curtime = flPrev;
 			}
 		}
-
-		RestoreEntityToPredictedFrame( incoming_acknowledged + skip - 1 );
 	}
 
-	m_bPreviousAckHadErrors = false;
-#endif
+	destination_slot += skipahead;
 
-	return skip;
+	// Always reset these values now that we handled them
+	m_nCommandsPredicted			= 0;
+	m_bPreviousAckHadErrors			= false;
+	m_nServerCommandsAcknowledged	= 0;
+#endif
+	return destination_slot;
 }
 
 //-----------------------------------------------------------------------------
@@ -1506,7 +1523,6 @@ bool CPrediction::PerformPrediction( bool received_new_world_update, C_BasePlaye
 	//}
 
 	Assert( i >= 1 );
-
 	while ( true )
 	{
 		// Incoming_acknowledged is the last usercmd the server acknowledged having acted upon
@@ -1526,6 +1542,7 @@ bool CPrediction::PerformPrediction( bool received_new_world_update, C_BasePlaye
 			break;	
 		}
 
+
 		// Is this the first time predicting this
 		m_bFirstTimePredicted = !cmd->hasbeenpredicted;
 
@@ -1537,10 +1554,13 @@ bool CPrediction::PerformPrediction( bool received_new_world_update, C_BasePlaye
 		gpGlobals->curtime		= curtime;
 		gpGlobals->frametime	= m_bEnginePaused ? 0 : TICK_INTERVAL;
 
+		// Call untouch on any entities no longer predicted to be touching
 		Untouch();
 
 		// Store intermediate data into appropriate slot
-		StorePredictionResults( current_command ); // Note that I starts at 1
+		StorePredictionResults( i - 1 ); // Note that I starts at 1
+
+		m_nCommandsPredicted = i;
 
 		if ( current_command == outgoing_command )
 		{
@@ -1621,12 +1641,13 @@ void CPrediction::Update( int startframe, bool validframe,
 	m_nPreviousStartFrame = startframe;
 
 	// Save off current timer values, etc.
-	m_saveVars = *gpGlobals;
+	CGlobalVarsBase saveVars(true);
+	saveVars = *gpGlobals;
 
 	_Update( received_new_world_update, validframe, incoming_acknowledged, outgoing_command );
 
 	// Restore current timer values, etc.
-    *gpGlobals = m_saveVars;
+	*gpGlobals = saveVars;
 #endif
 }
 

@@ -55,12 +55,20 @@ public:
 
 	virtual void	OnReceivedUncompressedPacket( void );
 
-	virtual void	PreEntityPacketReceived( int nCmdSequencesAck );
+	virtual void	PreEntityPacketReceived( int commands_acknowledged, int current_world_update_packet );
 	virtual void	PostEntityPacketReceived( void );
-	virtual void	PostNetworkDataReceived( int nCmdSequencesAck );
+	virtual void	PostNetworkDataReceived( int commands_acknowledged );
 
 	virtual bool	InPrediction( void ) const;
 	virtual bool	IsFirstTimePredicted( void ) const;
+
+#if !defined( NO_ENTITY_PREDICTION )
+	virtual int		GetIncomingPacketNumber( void ) const;
+#endif
+
+
+
+
 
 	float			GetIdealPitch( void ) const 
 	{
@@ -84,7 +92,7 @@ protected:
 	virtual void	FinishMove( C_BasePlayer *player, CUserCmd *ucmd, CMoveData *move );
 	virtual void	SetIdealPitch ( C_BasePlayer *player, const Vector& origin, const QAngle& angles, const Vector& viewheight );
 
-	void			CheckError( int nCmdSequencesAck );
+	void			CheckError( int commands_acknowledged );
 
 	// Called before and after any movement processing
 	void			StartCommand( C_BasePlayer *player, CUserCmd *cmd );
@@ -94,7 +102,6 @@ protected:
 	void			RunPreThink( C_BasePlayer *player );
 	void			RunThink (C_BasePlayer *ent, double frametime );
 	void			RunPostThink( C_BasePlayer *player );
-    void 			CheckMovingGround( CBasePlayer *player, double frametime );
 private:
 	virtual void	_Update
 					( 
@@ -107,10 +114,11 @@ private:
 	// Actually does the prediction work, returns false if an error occurred
 	bool			PerformPrediction( bool received_new_world_update, C_BasePlayer *localPlayer, int incoming_acknowledged, int outgoing_command );
 
-	void			RestoreEntityToPredictedFrame( int predicted_frame );
+	void			ShiftIntermediateDataForward( int slots_to_remove, int previous_last_slot );
+void			RestoreEntityToPredictedFrame( int predicted_frame );
 	int				ComputeFirstCommandToExecute( bool received_new_world_update, int incoming_acknowledged, int outgoing_command );
 
-	void			DumpEntity( C_BaseEntity *ent, int nCmdSequencesAck );
+	void			DumpEntity( C_BaseEntity *ent, int commands_acknowledged );
 
 	void			ShutdownPredictables( void );
 	void			ReinitPredictables( void );
@@ -137,14 +145,16 @@ private:
 
 	// Last network origin for local player
 	int				m_nPreviousStartFrame;
+
+	int				m_nCommandsPredicted;
+	int				m_nServerCommandsAcknowledged;
 	int				m_bPreviousAckHadErrors;
+	int				m_nIncomingPacketNumber;
 
 #endif
 	float			m_flIdealPitch;
 
 
-  public:
-	CGlobalVarsBase m_saveVars;
 };
  
 extern CPrediction *prediction;

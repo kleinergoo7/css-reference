@@ -108,7 +108,7 @@ struct VarMapping_t
 
 // How many data slots to use when in multiplayer.
 // This was increased because now svc_PacketEntities are reliable data.
-#define MULTIPLAYER_BACKUP			256 // Let's not abuse on much this.
+#define MULTIPLAYER_BACKUP			90 // Let's not abuse on much this.
 
 
 struct serialentity_t;
@@ -170,6 +170,7 @@ struct thinkfunc_t
 
 // Entity flags that only exist on the client.
 #define ENTCLIENTFLAG_GETTINGSHADOWRENDERBOUNDS	0x0001		// Tells us if we're getting the real ent render bounds or the shadow render bounds.
+#define ENTCLIENTFLAG_DONTUSEIK					0x0002		// Don't use IK on this entity even if its model has IK.
 #define ENTCLIENTFLAG_ALWAYS_INTERPOLATE		0x0004		// Used by view models.
 
 //-----------------------------------------------------------------------------
@@ -687,6 +688,7 @@ public:
 	virtual	void					OnLatchInterpolatedVariables( int flags );
 	float							GetLastChangeTime( int flags );
 	void							Interp_UpdateInterpolationAmounts( VarMapping_t *map );
+	void							Interp_HierarchyUpdateInterpolationAmounts();
 	void							Interp_SetupMappings( VarMapping_t *map );
 	void							Interp_RestoreToLastNetworked( VarMapping_t *map );
 	int								Interp_Interpolate( VarMapping_t *map, float currentTime );
@@ -793,6 +795,8 @@ public:
 	void							AllocateIntermediateData( void );
 	void							DestroyIntermediateData( void );
 
+void							ShiftIntermediateDataForward( int slots_to_remove, int previous_last_slot );
+
 	void							*GetPredictedFrame( int framenumber );
 	void							*GetOriginalNetworkDataObject( void );
 	bool							IsIntermediateDataAllocated( void ) const;
@@ -804,7 +808,7 @@ public:
 	bool							GetPredictable( void ) const;
 	void							PreEntityPacketReceived( int nCmdSequencesAck );
 	void							PostEntityPacketReceived( void );
-	bool							PostNetworkDataReceived( int nCmdSequencesAck );
+	bool							PostNetworkDataReceived( int commands_acknowledged );
 	bool							GetPredictionEligible( void ) const;
 	void							SetPredictionEligible( bool canpredict );
 
@@ -1205,7 +1209,7 @@ protected:
 public:
 	// Accessors for above
 	static int						GetPredictionRandomSeed( void );
-	static void						SetPredictionRandomSeed( int randomSeed );
+	static void						SetPredictionRandomSeed( const CUserCmd *cmd );
 	static C_BasePlayer				*GetPredictionPlayer( void );
 	static void						SetPredictionPlayer( C_BasePlayer *player );
 
@@ -1263,7 +1267,6 @@ public:
 
 	// Entity flags that are only for the client (ENTCLIENTFLAG_ defines).
 	unsigned short					m_EntClientFlags;
-	bool 							m_bUseIks;
 
 	CNetworkColor32( m_clrRender );
 
@@ -1505,6 +1508,9 @@ public:
 #if !defined( NO_ENTITY_PREDICTION )
 	// It's still in the list for "fixup purposes" and simulation, but don't try to render it any more...
 	bool							m_bDormantPredictable;
+
+	// So we can clean it up
+	int								m_nIncomingPacketEntityBecameDormant;
 #endif
 
 	// The spawn time of the entity
@@ -1676,8 +1682,6 @@ public: // CSSENHANCED
 	void 					ClearSpawnFlags( void );
 	bool 					HasSpawnFlags( int nFlags ) const;
 
-	string_t 				GetEntityName();
-
 	//
 	// Input handlers.
 	//
@@ -1709,16 +1713,9 @@ public: // CSSENHANCED
 	void InputFireUser3( inputdata_t &inputdata );
 	void InputFireUser4( inputdata_t &inputdata );
 
-	bool NameMatchesComplex( const char *pszNameOrWildcard );
-	bool NameMatches( const char *pszNameOrWildcard );
-	bool ClassMatchesComplex( const char *pszClassOrWildcard );
-	bool ClassMatches( const char *pszClassOrWildcard );
-
 	float 	m_flLocalTime; // XYZ_TODO: Network this?
 	float 	m_flMoveDoneTime;
 	int		m_spawnflags;
-	string_t m_iName;
-	string_t m_target;
 
 	// Damage filtering
 	string_t	m_iszDamageFilterName;	// The name of the entity to use as our damage filter.
@@ -1755,7 +1752,6 @@ protected:
   public:
 	VarMapping_t m_VarMap;
 	bool m_bIsProcessingFrameInterpolation;
-	size_t m_stAllocateBlock;
 public:
 	virtual void Teleport( const Vector *newPosition, const QAngle *newAngles, const Vector *newVelocity );
 };
@@ -2304,11 +2300,6 @@ inline void C_BaseEntity::ClearSpawnFlags( void )
 inline bool C_BaseEntity::HasSpawnFlags( int nFlags ) const
 {
 	return (m_spawnflags & nFlags) != 0;
-}
-
-inline string_t C_BaseEntity::GetEntityName()
-{
-	return m_iName;
 }
 
 C_BaseEntity *CreateEntityByName( const char *className );

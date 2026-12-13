@@ -55,7 +55,7 @@ void CPlayerMove::StartCommand( CBasePlayer *player, CUserCmd *cmd )
 #endif
 
 	player->m_pCurrentCommand = cmd;
-	CBaseEntity::SetPredictionRandomSeed( static_cast<int>( MD5_PseudoRandom( player->m_nTickBase ) ) );
+	CBaseEntity::SetPredictionRandomSeed( cmd );
 	CBaseEntity::SetPredictionPlayer( player );
 
 #if defined( HL2_DLL )
@@ -86,6 +86,10 @@ void CPlayerMove::StartCommand( CBasePlayer *player, CUserCmd *cmd )
 void CPlayerMove::FinishCommand( CBasePlayer *player )
 {
 	VPROF( "CPlayerMove::FinishCommand" );
+
+	player->m_pCurrentCommand = NULL;
+	CBaseEntity::SetPredictionRandomSeed( NULL );
+	CBaseEntity::SetPredictionPlayer( NULL );
 }
 
 //-----------------------------------------------------------------------------

@@ -656,9 +656,15 @@ bool CBaseEntity::ShouldCollide( int collisionGroup, int contentsMask ) const
 // Purpose: 
 // Input  : seed - 
 //-----------------------------------------------------------------------------
-void CBaseEntity::SetPredictionRandomSeed( int randomSeed )
+void CBaseEntity::SetPredictionRandomSeed( const CUserCmd *cmd )
 {
-	m_nPredictionRandomSeed = randomSeed;
+	if ( !cmd )
+	{
+		m_nPredictionRandomSeed = -1;
+		return;
+	}
+
+	m_nPredictionRandomSeed = ( cmd->random_seed );
 }
 
 

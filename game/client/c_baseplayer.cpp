@@ -132,6 +132,9 @@ ConVar demo_fov_override( "demo_fov_override", "0", FCVAR_CLIENTDLL | FCVAR_DONT
 ConVar cl_meathook_neck_pivot_ingame_up( "cl_meathook_neck_pivot_ingame_up", "7.0" );
 ConVar cl_meathook_neck_pivot_ingame_fwd( "cl_meathook_neck_pivot_ingame_fwd", "3.0" );
 
+void RecvProxy_LocalVelocityX( const CRecvProxyData *pData, void *pStruct, void *pOut );
+void RecvProxy_LocalVelocityY( const CRecvProxyData *pData, void *pStruct, void *pOut );
+void RecvProxy_LocalVelocityZ( const CRecvProxyData *pData, void *pStruct, void *pOut );
 void RecvProxy_ObserverTarget( const CRecvProxyData *pData, void *pStruct, void *pOut );
 void RecvProxy_ObserverMode  ( const CRecvProxyData *pData, void *pStruct, void *pOut );
 const float coordTolerance = 2.0f / (float)( 1 << COORD_FRACTIONAL_BITS );
@@ -234,6 +237,12 @@ END_RECV_TABLE()
 		RecvPropEHandle		( RECVINFO( m_hLastWeapon ) ),
 		RecvPropEHandle		( RECVINFO( m_hGroundEntity ) ),
 
+ 		RecvPropFloat		( RECVINFO(m_vecVelocity[0]), 0, RecvProxy_LocalVelocityX ),
+ 		RecvPropFloat		( RECVINFO(m_vecVelocity[1]), 0, RecvProxy_LocalVelocityY ),
+ 		RecvPropFloat		( RECVINFO(m_vecVelocity[2]), 0, RecvProxy_LocalVelocityZ ),
+
+		RecvPropVector		( RECVINFO( m_vecBaseVelocity ) ),
+
 		RecvPropEHandle		( RECVINFO( m_hConstraintEntity)),
 		RecvPropVector		( RECVINFO( m_vecConstraintCenter) ),
 		RecvPropFloat		( RECVINFO( m_flConstraintRadius )),
@@ -244,8 +253,8 @@ END_RECV_TABLE()
 
 		RecvPropInt			( RECVINFO( m_nWaterLevel ) ),
 		RecvPropFloat		( RECVINFO( m_flLaggedMovementValue )),
-		RecvPropVector		( RECVINFO( m_vecPreviouslyPredictedOrigin ) ),
-END_RECV_TABLE()
+
+	END_RECV_TABLE()
 
 	
 // -------------------------------------------------------------------------------- //
@@ -362,7 +371,7 @@ BEGIN_PREDICTION_DATA( C_BasePlayer )
 	DEFINE_PRED_FIELD( m_nNextThinkTick, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_lifeState, FIELD_CHARACTER, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_nWaterLevel, FIELD_CHARACTER, FTYPEDESC_INSENDTABLE ),
-	DEFINE_PRED_FIELD_TOL(m_vecPreviouslyPredictedOrigin, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, coordTolerance),
+	DEFINE_PRED_FIELD_TOL( m_vecBaseVelocity, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, 0.05 ),
 	DEFINE_FIELD( m_nButtons, FIELD_INTEGER ),
 	DEFINE_FIELD( m_flWaterJumpTime, FIELD_FLOAT ),
 	DEFINE_FIELD( m_nImpulse, FIELD_INTEGER ),
@@ -411,8 +420,7 @@ C_BasePlayer::C_BasePlayer() : m_iv_vecViewOffset( "C_BasePlayer::m_iv_vecViewOf
 	m_pFlashlight = NULL;
 
     m_pCurrentVguiScreen = NULL;
-    static CUserCmd nullcmd;
-	m_pCurrentCommand = &nullcmd;
+	m_pCurrentCommand = NULL;
 
 	m_flPredictionErrorTime = -100;
 	m_StuckLast = 0;
@@ -816,7 +824,14 @@ void C_BasePlayer::PostDataUpdate( DataUpdateType_t updateType )
 	else
 	{
 		SetSimulatedEveryTick( false );
-		// TODO_ENHANCED: no need to estimate anymore, m_vecVelocity is sent
+
+		// estimate velocity for non local players
+		float flTimeDelta = m_flSimulationTime - m_flOldSimulationTime;
+		if ( flTimeDelta > 0  &&  !( IsNoInterpolationFrame() || bForceEFNoInterp ) )
+		{
+			Vector newVelo = (GetNetworkOrigin() - GetOldOrigin()  ) / flTimeDelta;
+			SetAbsVelocity( newVelo);
+		}
 	}
 
 	BaseClass::PostDataUpdate( updateType );
@@ -2047,10 +2062,6 @@ void C_BasePlayer::PostThink( void )
 	// Even if dead simulate entities
 	SimulatePlayerSimulatedEntities();
 
-    if ( GetCheckUntouch() )
-    {
-        PhysicsCheckForEntityUntouch();
-    }
 #endif
 }
 
@@ -2427,6 +2438,8 @@ float C_BasePlayer::GetFOV( void )
 
 	return fFOV;
 }
+
+
 
 void RecvProxy_ObserverTarget( const CRecvProxyData *pData, void *pStruct, void *pOut )
 {

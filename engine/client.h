@@ -142,8 +142,8 @@ public:
 
 	int			lastoutgoingcommand;// Sequence number of last outgoing command
 	int			chokedcommands;		// number of choked commands
-	int			m_nCmdSequencesAck;		// current command sequence acknowledged by server
-	int			m_nLastCmdSequencesAck;	// last command sequence number acknowledged by server
+	int			command_ack;		// current command sequence acknowledged by server
+	int			last_command_ack;	// last command sequence number acknowledged by server
 	int			m_nSoundSequence;	// current processed reliable sound sequence number
 	uint64		m_nSnapshotTickCount; // last received snapshot tick count
 	int			m_nServerCommandQueueCount; // last known count for command queue server side, in order to automatically reduce latency

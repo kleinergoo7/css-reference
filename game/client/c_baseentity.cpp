@@ -97,70 +97,6 @@ static CUtlLinkedList<C_BaseEntity*, unsigned short> g_TeleportList;
 
 CUtlVector< CClientEntityClass > g_EntityClasses;
 
-struct CUtlEntityMemoryPool
-{
-	void* m_pAllocatedBlob;
-	CBitVec< NUM_ENT_ENTRIES > m_bAllocatedEntity;
-	size_t m_nMaxEntitySize;
-
-	CUtlEntityMemoryPool()
-	{
-		m_nMaxEntitySize = sizeof( C_BaseEntity );
-
-		for ( auto&& entityClass : g_EntityClasses )
-		{
-			m_nMaxEntitySize = max( m_nMaxEntitySize, entityClass.size );
-		}
-
-		auto nAlignSize = 16;
-
-		m_nMaxEntitySize = AlignValue( m_nMaxEntitySize, nAlignSize );
-
-		m_pAllocatedBlob = _aligned_malloc( m_nMaxEntitySize * NUM_ENT_ENTRIES, nAlignSize );
-
-		for ( size_t i = 0; i < NUM_ENT_ENTRIES; i++ )
-		{
-			m_bAllocatedEntity[i] = false;
-		}
-	}
-
-	~CUtlEntityMemoryPool()
-	{
-		_aligned_free( m_pAllocatedBlob );
-	}
-
-	inline void* Alloc()
-	{
-		for ( uintptr_t i = 0; i < NUM_ENT_ENTRIES; i++ )
-		{
-			if ( !m_bAllocatedEntity[i] )
-			{
-				m_bAllocatedEntity[i] = true;
-				return ( void* )( ( uintptr_t )m_pAllocatedBlob + ( i * m_nMaxEntitySize ) );
-			}
-		}
-
-		return NULL;
-	}
-
-	inline void Free( void* pMem )
-	{
-		auto index				  = ( ( uintptr_t )pMem - ( uintptr_t )m_pAllocatedBlob ) / m_nMaxEntitySize;
-		m_bAllocatedEntity[index] = false;
-	}
-};
-
-CUtlEntityMemoryPool* GetEntityMemoryPool()
-{
-	static CUtlEntityMemoryPool* pEntityMemoryPool = NULL;
-
-	if ( !pEntityMemoryPool )
-	{
-		pEntityMemoryPool = new CUtlEntityMemoryPool();
-	}
-
-	return pEntityMemoryPool;
-}
 
 #if !defined( NO_ENTITY_PREDICTION )
 //-----------------------------------------------------------------------------
@@ -568,10 +504,6 @@ BEGIN_RECV_TABLE_NOBASE(C_BaseEntity, DT_BaseEntity)
 	RecvPropInt( RECVINFO_NAME(m_hNetworkMoveParent, moveparent), 0, RecvProxy_IntToMoveParent ),
 	RecvPropInt( RECVINFO( m_iParentAttachment ) ),
 
-	// Receive the name
-	RecvPropString(RECVINFO_NAME(m_iName, m_iNetworkName), 0, RecvProxy_StringToStringT),
-	RecvPropString(RECVINFO_NAME(m_iClassname, m_iNetworkClassname), 0, RecvProxy_StringToStringT),
-
 	RecvPropInt( "movetype", 0, SIZEOF_IGNORE, 0, RecvProxy_MoveType ),
 	RecvPropInt( "movecollide", 0, SIZEOF_IGNORE, 0, RecvProxy_MoveCollide ),
 	RecvPropDataTable( RECVINFO_DT( m_Collision ), 0, &REFERENCE_RECV_TABLE(DT_CollisionProperty) ),
@@ -603,28 +535,25 @@ BEGIN_PREDICTION_DATA_NO_BASE( C_BaseEntity )
 
 	// These have a special proxy to handle send/receive
 	DEFINE_PRED_TYPEDESCRIPTION( m_Collision, CCollisionProperty ),
-	// DEFINE_PRED_FIELD( m_iName, FIELD_STRING, FTYPEDESC_INSENDTABLE ),
-	// DEFINE_PRED_FIELD( m_iClassname, FIELD_STRING, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_MoveType, FIELD_CHARACTER, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_MoveCollide, FIELD_CHARACTER, FTYPEDESC_INSENDTABLE ),
 
 	DEFINE_FIELD( m_vecAbsVelocity, FIELD_VECTOR ),
-	DEFINE_PRED_FIELD_TOL( m_vecVelocity, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, coordTolerance ),
-	DEFINE_PRED_FIELD_TOL( m_vecBaseVelocity, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, coordTolerance ),
+	DEFINE_PRED_FIELD_TOL( m_vecVelocity, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, 0.5f ),
+	DEFINE_FIELD( m_vecBaseVelocity, FIELD_VECTOR ),
 //	DEFINE_PRED_FIELD( m_fEffects, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_nRenderMode, FIELD_CHARACTER, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_nRenderFX, FIELD_CHARACTER, FTYPEDESC_INSENDTABLE ),
 //	DEFINE_PRED_FIELD( m_flAnimTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 //	DEFINE_PRED_FIELD( m_flSimulationTime, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_fFlags, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
-	DEFINE_PRED_FIELD_TOL( m_vecViewOffset, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, coordTolerance ),
+	DEFINE_PRED_FIELD_TOL( m_vecViewOffset, FIELD_VECTOR, FTYPEDESC_INSENDTABLE, 0.25f ),
 	DEFINE_PRED_FIELD( m_nModelIndex, FIELD_SHORT, FTYPEDESC_INSENDTABLE | FTYPEDESC_MODELINDEX ),
 	DEFINE_PRED_FIELD( m_flFriction, FIELD_FLOAT, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_iTeamNum, FIELD_INTEGER, FTYPEDESC_INSENDTABLE ),
 	DEFINE_PRED_FIELD( m_hOwnerEntity, FIELD_EHANDLE, FTYPEDESC_INSENDTABLE ),
 
 //	DEFINE_FIELD( m_nSimulationTick, FIELD_INTEGER ),
-//	DEFINE_FIELD( m_nSimulatedTickCount, FIELD_INTEGER ),
 	DEFINE_PRED_FIELD( m_hNetworkMoveParent, FIELD_EHANDLE, FTYPEDESC_INSENDTABLE ),
 //	DEFINE_PRED_FIELD( m_pMoveParent, FIELD_EHANDLE ),
 //	DEFINE_PRED_FIELD( m_pMoveChild, FIELD_EHANDLE ),
@@ -860,8 +789,7 @@ C_BaseEntity::C_BaseEntity() :
 	ParticleProp()->Init( this );
 	SetTouch( NULL );
 	SetThink( NULL );
-	m_iClassname = MAKE_STRING( typeid( *this ).name() );
-	m_iName		 = MAKE_STRING( "" );
+	m_iClassname = NULL_STRING;
 }
 
 
@@ -2073,6 +2001,16 @@ void C_BaseEntity::Interp_UpdateInterpolationAmounts( VarMapping_t *map )
 	}
 }
 
+void C_BaseEntity::Interp_HierarchyUpdateInterpolationAmounts()
+{
+	Interp_UpdateInterpolationAmounts( GetVarMapping() );
+
+	for ( C_BaseEntity *pChild = FirstMoveChild(); pChild; pChild = pChild->NextMovePeer() )
+	{
+		pChild->Interp_HierarchyUpdateInterpolationAmounts();
+	}
+}
+
 void C_BaseEntity::PreDataUpdate( DataUpdateType_t updateType )
 {
 	VPROF( "C_BaseEntity::PreDataUpdate" );
@@ -2111,6 +2049,9 @@ void C_BaseEntity::PreDataUpdate( DataUpdateType_t updateType )
 
 	m_vecOldOrigin = GetNetworkOrigin();
 	m_vecOldAngRotation = GetNetworkAngles();
+
+	m_flOldAnimTime = m_flAnimTime;
+	m_flOldSimulationTime = m_flSimulationTime;
 
 	m_nOldRenderMode = m_nRenderMode;
 
@@ -2158,6 +2099,8 @@ void C_BaseEntity::UnlinkChild( C_BaseEntity *pParent, C_BaseEntity *pChild )
 	pChild->m_pMovePrevPeer = NULL;
 	pChild->m_pMoveParent = NULL;
 	pChild->RemoveFromAimEntsList();
+
+	Interp_HierarchyUpdateInterpolationAmounts();
 }
 
 void C_BaseEntity::LinkChild( C_BaseEntity *pParent, C_BaseEntity *pChild )
@@ -2185,6 +2128,8 @@ void C_BaseEntity::LinkChild( C_BaseEntity *pParent, C_BaseEntity *pChild )
 	pParent->m_pMoveChild = pChild;
 	pChild->m_pMoveParent = pParent;
 	pChild->AddToAimEntsList();
+
+	Interp_HierarchyUpdateInterpolationAmounts();
 }
 
 CUtlVector< C_BaseEntity * >	g_AimEntsList;
@@ -3350,6 +3295,21 @@ void C_BaseEntity::InterpolateServerEntities()
 	{
 		g_bWasSkipping = IsSimulatingOnAlternateTicks();
 		g_bWasThreaded = IsEngineThreaded();
+
+		C_BaseEntityIterator iterator;
+		C_BaseEntity *pEnt;
+		while ( (pEnt = iterator.Next()) != NULL )
+		{
+			pEnt->Interp_UpdateInterpolationAmounts( pEnt->GetVarMapping() );
+		}
+	}
+
+	// Enable extrapolation?
+	CInterpolationContext context;
+	context.SetLastTimeStamp( engine->GetLastTimeStamp() );
+	if ( cl_extrapolate.GetBool() && !engine->IsPaused() )
+	{
+		context.EnableExtrapolation( true );
 	}
 
 	// Smoothly interpolate position for server entities.
@@ -3930,9 +3890,8 @@ void *C_BaseEntity::operator new( size_t stAllocateBlock )
 {
 	Assert( stAllocateBlock != 0 );	
 	MEM_ALLOC_CREDIT();
-	void *pMem = GetEntityMemoryPool()->Alloc();
+	void *pMem = MemAlloc_Alloc( stAllocateBlock );
 	memset( pMem, 0, stAllocateBlock );
-	( ( C_BaseEntity* )pMem )->m_stAllocateBlock = stAllocateBlock;
 	return pMem;												
 }
 
@@ -3940,27 +3899,24 @@ void *C_BaseEntity::operator new[]( size_t stAllocateBlock )
 {
 	Assert( stAllocateBlock != 0 );				
 	MEM_ALLOC_CREDIT();
-	void *pMem = GetEntityMemoryPool()->Alloc();
+	void *pMem = MemAlloc_Alloc( stAllocateBlock );
 	memset( pMem, 0, stAllocateBlock );
-	( ( C_BaseEntity* )pMem )->m_stAllocateBlock = stAllocateBlock;
 	return pMem;												
 }
 
 void *C_BaseEntity::operator new( size_t stAllocateBlock, int nBlockUse, const char *pFileName, int nLine )
 {
 	Assert( stAllocateBlock != 0 );	
-	void *pMem = GetEntityMemoryPool()->Alloc();
+	void *pMem = MemAlloc_Alloc( stAllocateBlock, pFileName, nLine );
 	memset( pMem, 0, stAllocateBlock );
-	( ( C_BaseEntity* )pMem )->m_stAllocateBlock = stAllocateBlock;
 	return pMem;												
 }
 
 void *C_BaseEntity::operator new[]( size_t stAllocateBlock, int nBlockUse, const char *pFileName, int nLine )
 {
 	Assert( stAllocateBlock != 0 );				
-	void *pMem = GetEntityMemoryPool()->Alloc();
+	void *pMem = MemAlloc_Alloc( stAllocateBlock, pFileName, nLine );
 	memset( pMem, 0, stAllocateBlock );
-	( ( C_BaseEntity* )pMem )->m_stAllocateBlock = stAllocateBlock;
 	return pMem;												
 }
 
@@ -3972,14 +3928,9 @@ void *C_BaseEntity::operator new[]( size_t stAllocateBlock, int nBlockUse, const
 void C_BaseEntity::operator delete( void *pMem )
 {
 	// get the engine to free the memory
-	GetEntityMemoryPool()->Free( pMem );
+	MemAlloc_Free( pMem );
 }
 
-void C_BaseEntity::operator delete( void *pMem, int nBlockUse, const char *pFileName, int nLine )
-{
-	// get the engine to free the memory
-	GetEntityMemoryPool()->Free( pMem );
-}
 
 #include "tier0/memdbgon.h"
 
@@ -4697,6 +4648,9 @@ void C_BaseEntity::InitPredictable( void )
 void C_BaseEntity::SetPredictable( bool state )
 {
 	m_bPredictable = state;
+
+	// update interpolation times
+	Interp_UpdateInterpolationAmounts( GetVarMapping() );
 }
 
 //-----------------------------------------------------------------------------
@@ -4713,15 +4667,31 @@ bool C_BaseEntity::GetPredictable( void ) const
 // Input  : copyintermediate - 
 //			last_predicted - 
 //-----------------------------------------------------------------------------
-void C_BaseEntity::PreEntityPacketReceived( int nCmdSequencesAck )					
+void C_BaseEntity::PreEntityPacketReceived( int commands_acknowledged )					
 {				
 #if !defined( NO_ENTITY_PREDICTION )
+	// Don't need to copy intermediate data if server did ack any new commands
+	bool copyintermediate = ( commands_acknowledged > 0 ) ? true : false;
+
 	Assert( GetPredictable() );
 	Assert( cl_predict->GetInt() );
 
 	// First copy in any intermediate predicted data for non-networked fields
-	RestoreData( "PreEntityPacketReceived", nCmdSequencesAck, PC_NON_NETWORKED_ONLY );
-	RestoreData( "PreEntityPacketReceived", SLOT_ORIGINALDATA, PC_NETWORKED_ONLY );
+	if ( copyintermediate )
+	{
+		RestoreData( "PreEntityPacketReceived", commands_acknowledged - 1, PC_NON_NETWORKED_ONLY );
+		RestoreData( "PreEntityPacketReceived", SLOT_ORIGINALDATA, PC_NETWORKED_ONLY );
+	}
+	else
+	{
+		RestoreData( "PreEntityPacketReceived(no commands ack)", SLOT_ORIGINALDATA, PC_EVERYTHING );
+	}
+
+	// At this point the entity has original network data restored as of the last time the 
+	// networking was updated, and it has any intermediate predicted values properly copied over
+	// Unpacked and OnDataChanged will fill in any changed, networked fields.
+
+	// That networked data will be copied forward into the starting slot for the next prediction round
 #endif
 }	
 
@@ -4750,11 +4720,13 @@ void C_BaseEntity::PostEntityPacketReceived( void )
 // Input  : errorcheck - 
 //			last_predicted - 
 //-----------------------------------------------------------------------------
-bool C_BaseEntity::PostNetworkDataReceived( int nCmdSequencesAck )
+bool C_BaseEntity::PostNetworkDataReceived( int commands_acknowledged )
 {
 	bool haderrors = false;
 #if !defined( NO_ENTITY_PREDICTION )
 	Assert( GetPredictable() );
+
+	bool errorcheck = ( commands_acknowledged > 0 ) ? true : false;
 
 	// Store network data into post networking pristine state slot (slot 64)
 	SaveData( "PostNetworkDataReceived", SLOT_ORIGINALDATA, PC_EVERYTHING );
@@ -4774,30 +4746,31 @@ bool C_BaseEntity::PostNetworkDataReceived( int nCmdSequencesAck )
 		}
 	}
 
-	void* predicted_state_data = GetPredictedFrame( nCmdSequencesAck );
-	Assert( predicted_state_data );
-	const void* original_state_data = GetOriginalNetworkDataObject();
-	Assert( original_state_data );
-
-	bool counterrors  = true;
-	bool reporterrors = showthis;
-	bool copydata	  = false;
-
-	CPredictionCopy errorCheckHelper( PC_NETWORKED_ONLY,
-									  predicted_state_data,
-									  PC_DATA_PACKED,
-									  original_state_data,
-									  PC_DATA_PACKED,
-									  counterrors,
-									  reporterrors,
-									  copydata );
-	// Suppress debugging output
-	int ecount = errorCheckHelper.TransferData( "", -1, GetPredDescMap() );
-	if ( ecount > 0 )
+	if ( errorcheck )
 	{
-		haderrors = true;
-		//	Msg( "%i errors %i on entity %i %s\n", gpGlobals->tickcount, ecount, index, IsClientCreated() ? "true" :
-		//"false" );
+		void *predicted_state_data = GetPredictedFrame( commands_acknowledged - 1 );
+		Assert( predicted_state_data );
+		const void *original_state_data = GetOriginalNetworkDataObject();
+		Assert( original_state_data );
+
+		bool counterrors = true;
+		bool reporterrors = showthis;
+		bool copydata	  = false;
+
+		CPredictionCopy errorCheckHelper( PC_NETWORKED_ONLY,
+										  predicted_state_data,
+										  PC_DATA_PACKED,
+										  original_state_data,
+										  PC_DATA_PACKED,
+										  counterrors,
+										  reporterrors,
+										  copydata );
+		// Suppress debugging output
+		int ecount = errorCheckHelper.TransferData( "", -1, GetPredDescMap() );
+		if ( ecount > 0 )
+		{
+			haderrors = true;
+		}
 	}
 #endif
 	return haderrors;
@@ -4881,31 +4854,32 @@ C_BaseEntity *C_BaseEntity::Instance( int iEnt )
 //-----------------------------------------------------------------------------
 const char *C_BaseEntity::GetClassname( void )
 {
+	static char outstr[ 256 ];
+	outstr[ 0 ] = 0;
+	bool gotname = false;
+#ifndef NO_ENTITY_PREDICTION
 	if ( GetPredDescMap() )
 	{
 		const char *mapname =  GetClassMap().Lookup( GetPredDescMap()->dataClassName );
 		if ( mapname && mapname[ 0 ] ) 
 		{
-			return mapname;
+			Q_strncpy( outstr, mapname, sizeof( outstr ) );
+			gotname = true;
 		}
 	}
+#endif
 
-	return STRING( m_iClassname );
+	if ( !gotname )
+	{
+		Q_strncpy( outstr, typeid( *this ).name(), sizeof( outstr ) );
+	}
+
+	return outstr;
 }
 
 const char *C_BaseEntity::GetDebugName( void )
 {
-	if ( this == NULL )
-		return "<<null>>";
-
-	if ( m_iName != NULL_STRING )
-	{
-		return STRING(m_iName);
-	}
-	else
-	{
-		return STRING(m_iClassname);
-	}
+	return GetClassname();
 }
 
 //-----------------------------------------------------------------------------
@@ -4997,12 +4971,14 @@ C_BaseEntity *C_BaseEntity::CreatePredictedEntityByName( const char *classname, 
 
 	C_BaseEntity *ent = NULL;
 
+	// What's my birthday (should match server)
+	int command_number	= player->m_pCurrentCommand->command_number;
 	// Who's my daddy?
 	int player_index	= player->entindex() - 1;
 
 	// Create id/context
 	CPredictableId testId;
-	testId.Init( player_index, player->m_nTickBase, classname, module, line );
+	testId.Init( player_index, command_number, classname, module, line );
 
 	// If repredicting, should be able to find the entity in the previously created list
 	if ( !prediction->IsFirstTimePredicted() )
@@ -5036,6 +5012,7 @@ C_BaseEntity *C_BaseEntity::CreatePredictedEntityByName( const char *classname, 
 	// Get a context (mostly for debugging purposes)
 	PredictionContext *context			= new PredictionContext;
 	context->m_bActive					= true;
+	context->m_nCreationCommandNumber	= command_number;
 	context->m_nCreationLineNumber		= line;
 	context->m_pszCreationModule		= module;
 
@@ -5063,6 +5040,8 @@ C_BaseEntity *C_BaseEntity::CreatePredictedEntityByName( const char *classname, 
 		ent->OnPreDataChanged( DATA_UPDATE_CREATED );
 	}
 
+	ent->Interp_UpdateInterpolationAmounts( ent->GetVarMapping() );
+	
 	return ent;
 #else
 	return NULL;
@@ -5213,6 +5192,7 @@ void C_BaseEntity::SetDormantPredictable( bool dormant )
 	Assert( IsClientCreated() );
 
 	m_bDormantPredictable = true;
+	m_nIncomingPacketEntityBecameDormant = prediction->GetIncomingPacketNumber();
 
 // Do we need to do the following kinds of things?
 #if 0
@@ -5231,14 +5211,57 @@ void C_BaseEntity::SetDormantPredictable( bool dormant )
 //-----------------------------------------------------------------------------
 bool C_BaseEntity::BecameDormantThisPacket( void ) const
 {
-	// TODO_ENHANCED:
+#if !defined( NO_ENTITY_PREDICTION )
+	Assert( IsDormantPredictable() );
+
+	if ( m_nIncomingPacketEntityBecameDormant != prediction->GetIncomingPacketNumber() )
+		return false;
+
+	return true;
+#else
 	return false;
+#endif
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
+void C_BaseEntity::ShiftIntermediateDataForward( int slots_to_remove, int number_of_commands_run )
+{
+#if !defined( NO_ENTITY_PREDICTION )
+	Assert( m_pIntermediateData );
+	if ( !m_pIntermediateData )
+		return;
+
+	Assert( number_of_commands_run >= slots_to_remove );
+
+	// Just moving pointers, yeah
+	CUtlVector< unsigned char * > saved;
+
+	// Remember first slots
+	int i = 0;
+	for ( ; i < slots_to_remove; i++ )
+	{
+		saved.AddToTail( m_pIntermediateData[ i ] );
+	}
+
+	// Move rest of slots forward up to last slot
+	for ( ; i < number_of_commands_run; i++ )
+	{
+		m_pIntermediateData[ i - slots_to_remove ] = m_pIntermediateData[ i ];
+	}
+
+	// Put remembered slots onto end
+	for ( i = 0; i < slots_to_remove; i++ )
+	{
+		int slot = number_of_commands_run - slots_to_remove + i;
+
+		m_pIntermediateData[ slot ] = saved[ i ];
+	}
+#endif
+}
+
 bool C_BaseEntity::IsIntermediateDataAllocated( void ) const
 {
 #if !defined( NO_ENTITY_PREDICTION )
@@ -5956,8 +5979,16 @@ void C_BaseEntity::OnPostRestoreData()
 //-----------------------------------------------------------------------------
 void C_BaseEntity::EstimateAbsVelocity( Vector& vel )
 {
-	// TODO_ENHANCED
-	vel = GetAbsVelocity();
+	if ( this == C_BasePlayer::GetLocalPlayer() )
+	{
+		// This is interpolated and networked
+		vel = GetAbsVelocity();
+		return;
+	}
+
+	CInterpolationContext context;
+	context.EnableExtrapolation( true );
+	m_iv_vecOrigin.GetDerivative_SmoothVelocity( &vel, gpGlobals->curtime );
 }
 
 void C_BaseEntity::ResetLatched()
@@ -5980,142 +6011,11 @@ bool C_BaseEntity::IsFloating()
 
 
 BEGIN_DATADESC_NO_BASE( C_BaseEntity )
-	DEFINE_KEYFIELD( m_iClassname, FIELD_STRING, "classname" ),
-	DEFINE_GLOBAL_KEYFIELD( m_iGlobalname, FIELD_STRING, "globalname" ),
-	DEFINE_KEYFIELD( m_iParent, FIELD_STRING, "parentname" ),
-
-	DEFINE_KEYFIELD( m_iHammerID, FIELD_INTEGER, "hammerid" ), // save ID numbers so that entities can be tracked between save/restore and vmf
-
-	DEFINE_KEYFIELD( m_flSpeed, FIELD_FLOAT, "speed" ),
-	DEFINE_KEYFIELD( m_nRenderFX, FIELD_CHARACTER, "renderfx" ),
-	DEFINE_KEYFIELD( m_nRenderMode, FIELD_CHARACTER, "rendermode" ),
-//	DEFINE_FIELD( m_flSimulationTime, FIELD_TIME ),
-	DEFINE_FIELD( m_nLastThinkTick, FIELD_TICK ),
-
-	DEFINE_KEYFIELD( m_nNextThinkTick, FIELD_TICK, "nextthink" ),
-	DEFINE_KEYFIELD( m_fEffects, FIELD_INTEGER, "effects" ),
-	DEFINE_KEYFIELD( m_clrRender, FIELD_COLOR32, "rendercolor" ),
-	DEFINE_GLOBAL_KEYFIELD( m_nModelIndex, FIELD_SHORT, "modelindex" ),
-#if !defined( NO_ENTITY_PREDICTION )
-	// DEFINE_FIELD( m_PredictableID, CPredictableId ),
-#endif
-	DEFINE_FIELD( touchStamp, FIELD_INTEGER ),
-	DEFINE_FIELD( m_pfnThink, FIELD_FUNCTION ),
-	DEFINE_FIELD( m_pfnTouch, FIELD_FUNCTION ),
-	DEFINE_FIELD( m_pfnMoveDone, FIELD_FUNCTION ),
-
-	DEFINE_FIELD( m_lifeState, FIELD_CHARACTER ),
-	DEFINE_FIELD( m_takedamage, FIELD_CHARACTER ),
-	DEFINE_KEYFIELD( m_iHealth, FIELD_INTEGER, "health" ),
-	// DEFINE_FIELD( m_pLink, FIELD_CLASSPTR ),
-	DEFINE_KEYFIELD( m_target, FIELD_STRING, "target" ),
-
-	DEFINE_KEYFIELD( m_iszDamageFilterName, FIELD_STRING, "damagefilter" ),
-	DEFINE_FIELD( m_hDamageFilter, FIELD_EHANDLE ),
-	
-	DEFINE_FIELD( m_iParentAttachment, FIELD_CHARACTER ),
-	DEFINE_GLOBAL_FIELD( m_hNetworkMoveParent, FIELD_EHANDLE ),
-	DEFINE_GLOBAL_FIELD( m_pMoveChild, FIELD_EHANDLE ),
-	DEFINE_GLOBAL_FIELD( m_pMovePeer, FIELD_EHANDLE ),
-	
-	DEFINE_FIELD( m_iEFlags, FIELD_INTEGER ),
-
-	DEFINE_FIELD( m_iName, FIELD_STRING ),
-	// DEFINE_EMBEDDED( m_Collision ),
-	// DEFINE_EMBEDDED( m_Network ),
-
-	DEFINE_FIELD( m_MoveType, FIELD_CHARACTER ),
-	DEFINE_FIELD( m_MoveCollide, FIELD_CHARACTER ),
-	DEFINE_FIELD( m_hOwnerEntity, FIELD_EHANDLE ),
-	DEFINE_FIELD( m_CollisionGroup, FIELD_INTEGER ),
-	// DEFINE_PHYSPTR( m_pPhysicsObject),
-	DEFINE_FIELD( m_flElasticity, FIELD_FLOAT ),
-	DEFINE_KEYFIELD( m_flShadowCastDistance, FIELD_FLOAT, "shadowcastdist" ),
-	// DEFINE_FIELD( m_flDesiredShadowCastDistance, FIELD_FLOAT ),
-
-	// DEFINE_INPUT( m_iInitialTeamNum, FIELD_INTEGER, "TeamNum" ),
-	DEFINE_FIELD( m_iTeamNum, FIELD_INTEGER ),
-
-//	DEFINE_FIELD( m_bSentLastFrame, FIELD_INTEGER ),
-
-	DEFINE_FIELD( m_hGroundEntity, FIELD_EHANDLE ),
-	DEFINE_FIELD( m_flGroundChangeTime, FIELD_TIME ),
-	DEFINE_GLOBAL_KEYFIELD( m_ModelName, FIELD_MODELNAME, "model" ),
-	
-	DEFINE_KEYFIELD( m_vecBaseVelocity, FIELD_VECTOR, "basevelocity" ),
-	DEFINE_FIELD( m_vecAbsVelocity, FIELD_VECTOR ),
-	DEFINE_KEYFIELD( m_vecAngVelocity, FIELD_VECTOR, "avelocity" ),
-//	DEFINE_FIELD( m_vecAbsAngVelocity, FIELD_VECTOR ),
-	DEFINE_ARRAY( m_rgflCoordinateFrame, FIELD_FLOAT, 12 ), // NOTE: MUST BE IN LOCAL SPACE, NOT POSITION_VECTOR!!! (see CBaseEntity::Restore)
-
-	DEFINE_KEYFIELD( m_nWaterLevel, FIELD_CHARACTER, "waterlevel" ),
-	DEFINE_FIELD( m_nWaterType, FIELD_CHARACTER ),
-	// DEFINE_FIELD( m_pBlocker, FIELD_EHANDLE ),
-
-	DEFINE_KEYFIELD( m_flGravity, FIELD_FLOAT, "gravity" ),
-	DEFINE_KEYFIELD( m_flFriction, FIELD_FLOAT, "friction" ),
-
-	// Local time is local to each object.  It doesn't need to be re-based if the clock
-	// changes.  Therefore it is saved as a FIELD_FLOAT, not a FIELD_TIME
-	DEFINE_KEYFIELD( m_flLocalTime, FIELD_FLOAT, "ltime" ),
-	// DEFINE_FIELD( m_flVPhysicsUpdateLocalTime, FIELD_FLOAT ),
-	DEFINE_FIELD( m_flMoveDoneTime, FIELD_FLOAT ),
-
-//	DEFINE_FIELD( m_nPushEnumCount, FIELD_INTEGER ),
-
+	DEFINE_FIELD( m_ModelName, FIELD_STRING ),
 	DEFINE_FIELD( m_vecAbsOrigin, FIELD_POSITION_VECTOR ),
-	DEFINE_KEYFIELD( m_vecVelocity, FIELD_VECTOR, "velocity" ),
-	DEFINE_KEYFIELD( m_iTextureFrameIndex, FIELD_CHARACTER, "texframeindex" ),
-	DEFINE_FIELD( m_bSimulatedEveryTick, FIELD_BOOLEAN ),
-	DEFINE_FIELD( m_bAnimatedEveryTick, FIELD_BOOLEAN ),
-	DEFINE_FIELD( m_bAlternateSorting, FIELD_BOOLEAN ),
-	DEFINE_KEYFIELD( m_spawnflags, FIELD_INTEGER, "spawnflags" ),
-	// DEFINE_FIELD( m_nTransmitStateOwnedCounter, FIELD_CHARACTER ),
 	DEFINE_FIELD( m_angAbsRotation, FIELD_VECTOR ),
-	DEFINE_FIELD( m_vecOrigin, FIELD_VECTOR ),			// NOTE: MUST BE IN LOCAL SPACE, NOT POSITION_VECTOR!!! (see CBaseEntity::Restore)
-	DEFINE_FIELD( m_angRotation, FIELD_VECTOR ),
-
-	DEFINE_KEYFIELD( m_vecViewOffset, FIELD_VECTOR, "view_ofs" ),
-
+	DEFINE_ARRAY( m_rgflCoordinateFrame, FIELD_FLOAT, 12 ), // NOTE: MUST BE IN LOCAL SPACE, NOT POSITION_VECTOR!!! (see CBaseEntity::Restore)
 	DEFINE_FIELD( m_fFlags, FIELD_INTEGER ),
-#if !defined( NO_ENTITY_PREDICTION )
-//	DEFINE_FIELD( m_bIsPlayerSimulated, FIELD_INTEGER ),
-//	DEFINE_FIELD( m_hPlayerSimulationOwner, FIELD_EHANDLE ),
-#endif
-	// DEFINE_FIELD( m_pTimedOverlay, TimedOverlay_t* ),
-	DEFINE_FIELD( m_nSimulationTick, FIELD_TICK ),
-	// DEFINE_FIELD( m_nSimulatedTickCount, FIELD_TICK ),
-	// DEFINE_FIELD( m_RefEHandle, CBaseHandle ),
-
-//	DEFINE_FIELD( m_nWaterTouch,		FIELD_INTEGER ),
-//	DEFINE_FIELD( m_nSlimeTouch,		FIELD_INTEGER ),
-	// DEFINE_FIELD( m_flNavIgnoreUntilTime,	FIELD_TIME ),
-
-//	DEFINE_FIELD( m_bToolRecording,		FIELD_BOOLEAN ),
-//	DEFINE_FIELD( m_ToolHandle,		FIELD_INTEGER ),
-
-	// NOTE: This is tricky. TeamNum must be saved, but we can't directly
-	// read it in, because we can only set it after the team entity has been read in,
-	// which may or may not actually occur before the entity is parsed.
-	// Therefore, we set the TeamNum from the InitialTeamNum in Activate
-
-
-
-
-	// Entity I/O methods to alter context
-
-
-
-
-
-	DEFINE_FIELD( m_hEffectEntity, FIELD_EHANDLE ),
-
-	//DEFINE_FIELD( m_DamageModifiers, FIELD_?? ), // can't save?
-	// DEFINE_FIELD( m_fDataObjectTypes, FIELD_INTEGER ),
-
-#ifdef TF_DLL
-	DEFINE_ARRAY( m_nModelIndexOverrides, FIELD_INTEGER, MAX_VISION_MODES ),
-#endif
 END_DATADESC()
 
 //-----------------------------------------------------------------------------
@@ -6178,7 +6078,7 @@ int C_BaseEntity::SaveDataDescBlock( ISave &save, datamap_t *dmap )
 
 void C_BaseEntity::SetClassname( const char *className )
 {
-	m_iClassname = AllocPooledString( className );
+	m_iClassname = MAKE_STRING( className );
 }
 
 
@@ -6533,33 +6433,6 @@ void C_BaseEntity::DontRecordInTools()
 int C_BaseEntity::GetCreationTick() const
 {
 	return m_nCreationTick;
-}
-
-bool C_BaseEntity::NameMatchesComplex( const char *pszNameOrWildcard )
-{
-	if ( !Q_stricmp( "!player", pszNameOrWildcard) )
-		return IsPlayer();
-
-	return BaseEntityNamesMatch( pszNameOrWildcard, m_iName );
-}
-
-bool C_BaseEntity::NameMatches( const char *pszNameOrWildcard )
-{
-	if ( IDENT_STRINGS(m_iName, pszNameOrWildcard) )
-		return true;
-	return NameMatchesComplex( pszNameOrWildcard );
-}
-
-bool C_BaseEntity::ClassMatchesComplex( const char *pszClassOrWildcard )
-{
-	return BaseEntityNamesMatch( pszClassOrWildcard, m_iClassname );
-}
-
-bool C_BaseEntity::ClassMatches( string_t nameStr )
-{
-	if ( IDENT_STRINGS(m_iClassname, nameStr ) )
-		return true;
-	return ClassMatchesComplex( STRING(nameStr) );
 }
 
 //-----------------------------------------------------------------------------
