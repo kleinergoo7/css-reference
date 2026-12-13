@@ -2280,7 +2280,9 @@ public:
 	virtual int GetMaterialSystemInt3048Placeholder() OVERRIDE
 	{
 		// PLACEHOLDER: retail slot133 semantics unidentified (see CMaterialSystem).
-		return 0;
+		// Retail CDummyMaterialSystem body returns 4 (mov $4 @0x4ad90, full
+		// census 2026-12-13) — match the dummy-side constant exactly.
+		return 4;
 	}
 
 };
