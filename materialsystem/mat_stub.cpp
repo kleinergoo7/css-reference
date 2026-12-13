@@ -2277,6 +2277,12 @@ public:
 		return false;	
 	}
 
+	virtual int GetMaterialSystemInt3048Placeholder() OVERRIDE
+	{
+		// PLACEHOLDER: retail slot133 semantics unidentified (see CMaterialSystem).
+		return 0;
+	}
+
 };
 
 

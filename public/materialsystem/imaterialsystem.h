@@ -806,10 +806,6 @@ public:
 	// Material and texture management
 	//---------------------------------------------------------
 
-	// Stop attempting to stream in textures in response to usage.  Useful for phases such as loading or other explicit
-	// operations that shouldn't take usage of textures as a signal to stream them in at full rez.
-	virtual void				SuspendTextureStreaming( ) = 0;
-	virtual void				ResumeTextureStreaming( ) = 0;
 
 	// uncache all materials. .  good for forcing reload of materials.
 	virtual void				UncacheAllMaterials( ) = 0;
@@ -1093,6 +1089,16 @@ public:
 
 	// Performs final verification of all compositor templates (after they've all been initially loaded).
 	virtual bool				VerifyTextureCompositorTemplates( ) = 0;
+
+	// RETAIL SLOT 133 — placeholder name. Semantics unidentified:
+	// int getter @this+0x3048 (retail), 2 internal callers in
+	// materialsystem.so, result compared to 2. No harness counterpart.
+	virtual int					GetMaterialSystemInt3048Placeholder( ) = 0;
+
+	// Stop attempting to stream in textures in response to usage.  Useful for phases such as loading or other explicit
+	// operations that shouldn't take usage of textures as a signal to stream them in at full rez.
+	virtual void				SuspendTextureStreaming( ) = 0;
+	virtual void				ResumeTextureStreaming( ) = 0;
 };
 
 

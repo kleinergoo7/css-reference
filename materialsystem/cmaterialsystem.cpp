@@ -4650,6 +4650,17 @@ bool CMaterialSystem::VerifyTextureCompositorTemplates()
 	return TextureManager()->VerifyTextureCompositorTemplates();
 }
 
+//-----------------------------------------------------------------------------
+// RETAIL SLOT 133 placeholder — semantics unidentified (spec-v2 §3).
+// Retail body is an int getter @this+0x3048 with 2 internal callers in
+// materialsystem.so (result compared to 2); no harness caller exists.
+// Returns 0 until the member/semantics are identified; do not guess.
+//-----------------------------------------------------------------------------
+int CMaterialSystem::GetMaterialSystemInt3048Placeholder()
+{
+	return 0;
+}
+
 
 void CMaterialSystem::BeginRenderTargetAllocation( void )
 {

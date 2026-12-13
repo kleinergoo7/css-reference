@@ -485,6 +485,7 @@ public:
 
 	virtual bool				AddTextureCompositorTemplate( const char* pName, KeyValues* pTmplDesc, int nTexCompositeTemplateFlags = 0 ) OVERRIDE;
 	virtual bool				VerifyTextureCompositorTemplates() OVERRIDE;
+	virtual int					GetMaterialSystemInt3048Placeholder() OVERRIDE;
 
 
 
