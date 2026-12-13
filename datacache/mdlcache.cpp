@@ -361,6 +361,13 @@ public:
 	virtual InitReturnVal_t Init();
 	virtual void Shutdown();
 
+	// Retail-only slot 45 (between MarkFrame slot44 and VerifyHeaders):
+	// validating touch variant. Name is a guess (retail name unrecoverable
+	// from binary evidence); semantics decompiled from retail datacache.so
+	// @0x1dd10. Declared here (before VerifyHeaders) so the primary vtable
+	// slot order matches retail.
+	virtual bool TouchAndValidateData( MDLHandle_t handle );
+
 	// Inherited from IStudioDataCache
 	bool VerifyHeaders( studiohdr_t *pStudioHdr );
 	vertexFileHeader_t *CacheVertexData( studiohdr_t *pStudioHdr );
@@ -2328,6 +2335,56 @@ void CMDLCache::TouchAllData( MDLHandle_t handle )
 		CacheVertexData( pStudioHdr );
 		GetHardwareData( handle );
 	}
+}
+
+//-----------------------------------------------------------------------------
+// Retail-only slot 45 (datacache.so @0x1dd10; name unrecovered — placeholder
+// TouchAndValidateData): touch submodels + animblocks, cache vertex data,
+// then report success only if neither test convar is forced on, hardware
+// data exists with LODs, and vertex data is non-null. CacheVertexData runs
+// BEFORE the gates in retail (side effects persist on gate-failure returns).
+//-----------------------------------------------------------------------------
+bool CMDLCache::TouchAndValidateData( MDLHandle_t handle )
+{
+	studiohdr_t *pStudioHdr = GetStudioHdr( handle );
+	virtualmodel_t *pVModel = GetVirtualModel( handle );
+	if ( pVModel && pVModel->m_group.Count() > 1 )
+	{
+		for ( int i = 1; i < pVModel->m_group.Count(); ++i )
+		{
+			MDLHandle_t childHandle = VoidPtrToMDLHandle( pVModel->m_group[i].cache );
+			if ( childHandle != MDLHANDLE_INVALID )
+			{
+				GetStudioHdr( childHandle );
+			}
+		}
+	}
+
+	if ( pStudioHdr->numanimblocks > 1 )
+	{
+		for ( int i = 1; i < (int)pStudioHdr->numanimblocks; ++i )
+		{
+			pStudioHdr->GetAnimBlock( i );
+		}
+	}
+
+	bool bResult = true;
+	if ( pStudioHdr->numbodyparts )
+	{
+		vertexFileHeader_t *pVertexHdr = CacheVertexData( pStudioHdr );
+
+		if ( mod_test_not_available.GetBool() )
+			return false;
+		if ( mod_test_verts_not_available.GetBool() )
+			return false;
+
+		studiohwdata_t *pHWData = GetHardwareData( handle );
+		if ( !pHWData || !pHWData->m_pLODs )
+			return false;
+
+		bResult = ( pVertexHdr != NULL );
+	}
+	return bResult;
 }
 
 
