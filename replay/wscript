@@ -1,0 +1,118 @@
+#! /usr/bin/env python
+# encoding: utf-8
+
+from waflib import Utils
+import os
+
+top = '.'
+PROJECT_NAME = 'replay'
+
+def options(opt):
+	# stub
+	return
+
+def configure(conf):
+	return
+
+def build(bld):
+	# Source list mirrors replay/replay.vpc (+ common/replay_common.vpc).
+	# cl_* files carry internal DEDICATED guards; sv_* are server-side.
+	source = [
+		'baserecordingsession.cpp',
+		'baserecordingsessionblock.cpp',
+		'baserecordingsessionblockmanager.cpp',
+		'baserecordingsessionmanager.cpp',
+		'basethinker.cpp',
+		'compression.cpp',
+		'cl_commands.cpp',
+		'cl_cvars.cpp',
+		'cl_downloader.cpp',
+		'cl_recordingsession.cpp',
+		'cl_recordingsessionblock.cpp',
+		'cl_recordingsessionblockmanager.cpp',
+		'cl_recordingsessionmanager.cpp',
+		'cl_renderqueue.cpp',
+		'cl_replaycontext.cpp',
+		'cl_replaymanager.cpp',
+		'cl_replaymovie.cpp',
+		'cl_replaymoviemanager.cpp',
+		'cl_performancecontroller.cpp',
+		'cl_performancemanager.cpp',
+		'cl_screenshotmanager.cpp',
+		'cl_sessionblockdownloader.cpp',
+		'cl_sessioninfodownloader.cpp',
+		'common/basereplayserializeable.cpp',
+		'common/performance.cpp',
+		'common/replay.cpp',
+		'common/replaylib.cpp',
+		'common/replaytime.cpp',
+		'common/replayutils.cpp',
+		'common/screenshot.cpp',
+		'errorsystem.cpp',
+		'managertest.cpp',
+		'replay_dbg.cpp',
+		'replay_reconstructor.cpp',
+		'replaysystem.cpp',
+		'sessioninfoheader.cpp',
+		'shared_cvars.cpp',
+		'shared_replaycontext.cpp',
+		'spew.cpp',
+		'sv_basejob.cpp',
+		'sv_commands.cpp',
+		'sv_filepublish.cpp',
+		'sv_fileservercleanup.cpp',
+		'sv_cvars.cpp',
+		'sv_publishtest.cpp',
+		'sv_recordingsession.cpp',
+		'sv_recordingsessionblock.cpp',
+		'sv_recordingsessionmanager.cpp',
+		'sv_recordingsessionblockmanager.cpp',
+		'sv_replaycontext.cpp',
+		'sv_sessionblockpublisher.cpp',
+		'sv_sessioninfopublisher.cpp',
+		'sv_sessionpublishmanager.cpp',
+		'sv_sessionrecorder.cpp',
+		'thinkmanager.cpp',
+		'../common/imageutils.cpp',
+		'../common/netmessages.cpp',
+	]
+
+	includes = [
+		'.',
+		'common',
+		'../public',
+		'../public/tier0',
+		'../public/tier1',
+		'../public/tier2',
+		'../public/tier3',
+		'../common',
+		'../game/shared',
+		'../mathlib',
+	]
+
+	# REPLAY_ENABLED is required for netmessages.h (replay.vpc); BUILD_CURL
+	# intentionally undefined (curl upload paths compile out, as upstream).
+	defines = [
+		'REPLAY_ENABLED',
+		'REPLAY_DLL',
+	]
+
+	libs = ['tier0','tier1','tier2','tier3','vstdlib','mathlib','bitmap','vtf','JPEG','PNG','ZLIB','BZ2','CURL']
+
+	if bld.env.DEST_OS == 'android':
+		libs += ['ANDROID_SUPPORT']
+
+	install_path = bld.env.LIBDIR
+
+	bld.shlib(
+		source   = source,
+		target   = PROJECT_NAME,
+		name     = PROJECT_NAME,
+		features = 'c cxx',
+		includes = includes,
+		defines  = defines,
+		use      = libs,
+		install_path = install_path,
+		subsystem = bld.env.MSVC_SUBSYSTEM,
+		idx      = bld.get_taskgen_count()
+	)
