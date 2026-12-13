@@ -351,7 +351,7 @@ template <size_t cchDest> wchar_t *V_wcscat_safe( INOUT_Z_ARRAY wchar_t (&pDest)
 char *V_strnlwr( INOUT_Z_CAP(cchBuf) char *pBuf, size_t cchBuf);
 template <size_t cchDest> char *V_strlwr_safe( INOUT_Z_ARRAY char (&pBuf)[cchDest] )
 { 
-	return _V_strnlwr( pBuf, (int)cchDest ); 
+	return V_strnlwr( pBuf, cchDest );
 }
 
 // Unicode string conversion policies - what to do if an illegal sequence is encountered

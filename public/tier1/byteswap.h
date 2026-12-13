@@ -122,7 +122,9 @@ public:
 		if( input == nativeConstant )
 			return 1;
 
-		int output;
+		// Must be T, not int: LowLevelByteSwap<T> writes sizeof(T) bytes
+		// (uint16 failed to compile, uint64 stack-overwrote this variable).
+		T output;
 		LowLevelByteSwap<T>( &output, &input );
 		if( output == nativeConstant )
 			return 0;

@@ -236,11 +236,10 @@ bool CheckSSE42Technology(void)
 #if defined( _X360 ) || defined( _PS3 ) || defined(__SANITIZE_ADDRESS__) || defined (__arm__)
 	return false;
 #else
-	// SSE4.2 is an Intel-only feature
-
-	const char *pchVendor = GetProcessorVendorId();
-	if ( 0 != V_tier0_stricmp( pchVendor, "GenuineIntel" ) )
-		return false;
+	// SSE4.2 presence is the CPUID leaf-1 ECX bit 20 (vendor-neutral per
+	// SDM; AMD has shipped SSE4.2 since Bulldozer). The historical
+	// GenuineIntel gate made this false-negative on AMD CPUs that
+	// advertise the bit (verified vs /proc/cpuinfo + raw CPUID).
 
 	uint32 eax,ebx,edx,ecx;
 	if( !cpuid(1,eax,ebx,ecx,edx) )
@@ -407,11 +406,12 @@ static bool HTSupported(void)
 	 return false;
 
 	//  Check to see if this is a Pentium 4 or later processor
+	// (vendor-neutral: AMD SMT parts also advertise EDX bit 28, matching
+	// the kernel "ht" cpuinfo flag; the GenuineIntel gate dropped it)
 	if (((reg_eax & FAMILY_ID) ==  PENTIUM4_ID) || (reg_eax & EXT_FAMILY_ID))
-		if (vendor_id[0] == 0x756E6547 && vendor_id[1] == 0x49656E69 && vendor_id[2] == 0x6C65746E)
-			return (reg_edx & HT_BIT) != 0;	// Genuine Intel Processor with Hyper-Threading Technology
+		return (reg_edx & HT_BIT) != 0;	// Hyper-Threading Technology / SMT present
 
-	return false;  // This is not a genuine Intel processor.
+	return false;
 #endif
 }
 
