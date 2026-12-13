@@ -529,8 +529,6 @@ def configure(conf):
 		]
 
 	if conf.options.PROFILING > 0:
-		if conf.env.COMPILER_CC != 'msvc':
-			compiler_optional_flags += ['-finstrument-functions', '-g']
 		conf.define('VPROF_LEVEL', conf.options.PROFILING)
 		conf.define('VPROF_ENABLED', 1)
 
@@ -543,7 +541,7 @@ def configure(conf):
 	flags = []
 
 	if conf.options.SANITIZE:
-		flags += ['-fsanitize=%s'%conf.options.SANITIZE, '-fno-sanitize=vptr']
+		flags += ['-fsanitize=address,undefined', '-fno-sanitize=vptr']  # store_true option: map to concrete list (was '-fsanitize=True', invalid)
 
 	if conf.env.DEST_OS != 'win32':
 		flags += ['-pipe', '-fPIC', '-L'+os.path.abspath('.')+'/lib/'+conf.env.DEST_OS+'/'+conf.env.DEST_CPU+'/']

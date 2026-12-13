@@ -138,7 +138,6 @@ CFLAGS = {
         ],
         "default": [
             "-O2",
-            "-g",
             "-funsafe-math-optimizations",
             "-ftree-vectorize",
             "-ffast-math",
@@ -155,7 +154,6 @@ CFLAGS = {
         ],
         "default": [
             "-O2",
-            "-g",
             "-funsafe-math-optimizations",
             "-ftree-vectorize",
             "-ffast-math",
