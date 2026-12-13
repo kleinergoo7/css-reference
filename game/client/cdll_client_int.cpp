@@ -432,7 +432,9 @@ public:
 
 	const char *GetHolidayString()
 	{
-		return UTIL_GetActiveHolidayString();
+		// Retail client.so @0x750b70 is a NULL stub (jmp xor eax,ret);
+		// harness previously returned UTIL_GetActiveHolidayString().
+		return NULL;
 	}
 };
 
