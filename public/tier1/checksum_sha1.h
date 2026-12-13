@@ -44,7 +44,10 @@
 typedef union
 {
 	unsigned char c[64];
-	unsigned long l[16];
+	// SHA-1 words are 32-bit. unsigned long is 64-bit on LP64, which made
+	// this union 128 bytes over a 64-byte workspace and corrupted adjacent
+	// members; pin 32-bit storage semantics explicitly.
+	unsigned int l[16];
 } SHA1_WORKSPACE_BLOCK;
 
 // SHA1 hash

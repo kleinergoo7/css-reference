@@ -1066,7 +1066,9 @@ int32 bf_read::ReadSignedVarInt32()
 
 int64 bf_read::ReadSignedVarInt64()
 {
-	uint32 value = ReadVarInt64();
+	// Was uint32: truncated the decoded varint to 32 bits before ZigZag64
+	// decoding, corrupting every value whose encoding exceeds 32 bits.
+	uint64 value = ReadVarInt64();
 	return bitbuf::ZigZagDecode64( value );
 }
 

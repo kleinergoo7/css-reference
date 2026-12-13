@@ -145,7 +145,8 @@ void CUtlMemoryPool::ReportLeaks()
 	// walk and destroy the free list so it doesn't intefere in the scan
 	while (m_pHeadOfFreeList != NULL)
 	{
-		void *next = *((void**)m_pHeadOfFreeList);
+		void *next = NULL;
+		memcpy( &next, m_pHeadOfFreeList, sizeof( void * ) ); // freelist links may be misaligned when pool alignment < sizeof(void*)
 		memset(m_pHeadOfFreeList, 0, m_BlockSize);
 		m_pHeadOfFreeList = next;
 	}
@@ -227,15 +228,22 @@ void CUtlMemoryPool::AddNewBlob()
 	m_pHeadOfFreeList = AlignValue( pBlob->m_Data, m_nAlignment );
 	Assert (m_pHeadOfFreeList);
 
-	void **newBlob = (void**)m_pHeadOfFreeList;
+	// Freelist links are accessed via memcpy: blocks may be aligned less
+	// than sizeof(void*) (legal pool configurations), making direct void**
+	// dereferences misaligned UB.
+	char *newBlob = (char*)m_pHeadOfFreeList;
 	for (int j = 0; j < nElements-1; j++)
 	{
-		newBlob[0] = (char*)newBlob + m_BlockSize;
-		newBlob = (void**)newBlob[0];
+		void *pNext = newBlob + m_BlockSize;
+		memcpy( newBlob, &pNext, sizeof( void * ) );
+		newBlob = (char*)pNext;
 	}
 
 	// null terminate list
-	newBlob[0] = NULL;
+	{
+		void *pNull = NULL;
+		memcpy( newBlob, &pNull, sizeof( void * ) );
+	}
 	m_NumBlobs++;
 }
 
@@ -287,8 +295,8 @@ void *CUtlMemoryPool::Alloc( size_t amount )
 
 	returnBlock = m_pHeadOfFreeList;
 
-	// move the pointer the next block
-	m_pHeadOfFreeList = *((void**)m_pHeadOfFreeList);
+	// move the pointer the next block (memcpy: link may be misaligned)
+	memcpy( &m_pHeadOfFreeList, m_pHeadOfFreeList, sizeof( void * ) );
 
 	return returnBlock;
 }
@@ -336,8 +344,8 @@ void CUtlMemoryPool::Free( void *memBlock )
 
 	m_BlocksAllocated--;
 
-	// make the block point to the first item in the list
-	*((void**)memBlock) = m_pHeadOfFreeList;
+	// make the block point to the first item in the list (memcpy: may be misaligned)
+	memcpy( memBlock, &m_pHeadOfFreeList, sizeof( void * ) );
 
 	// the list head is now the new block
 	m_pHeadOfFreeList = memBlock;

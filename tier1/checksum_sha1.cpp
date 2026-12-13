@@ -35,7 +35,9 @@
 
 // Rotate x bits to the left
 #ifndef ROL32
-#define ROL32(_val32, _nBits) (((_val32)<<(_nBits))|((_val32)>>(32-(_nBits))))
+// Mask to 32 bits: on LP64 the working values are wider than 32 bits, and
+// SHA-1 arithmetic is defined mod 2^32 (Win32 unsigned long wrapped for free).
+#define ROL32(_val32, _nBits) ((((unsigned int)(_val32))<<(_nBits))|(((unsigned int)(_val32))>>(32-(_nBits))))
 #endif
 
 #ifdef SHA1_LITTLE_ENDIAN
@@ -96,16 +98,18 @@ void Minimum_CSHA1::Transform(unsigned long state[5], unsigned char buffer[64])
 void CSHA1::Transform(unsigned long state[5], unsigned char buffer[64])
 #endif
 {
-	unsigned long a = 0, b = 0, c = 0, d = 0, e = 0;
+	// 32-bit working vars: SHA-1 adds are mod 2^32 (unsigned int wraps on
+	// every platform; unsigned long would not on LP64).
+	unsigned int a = 0, b = 0, c = 0, d = 0, e = 0;
 
 	memcpy(m_block, buffer, 64);
 
 	// Copy state[] to working vars
-	a = state[0];
-	b = state[1];
-	c = state[2];
-	d = state[3];
-	e = state[4];
+	a = (unsigned int)state[0];
+	b = (unsigned int)state[1];
+	c = (unsigned int)state[2];
+	d = (unsigned int)state[3];
+	e = (unsigned int)state[4];
 
 	// 4 rounds of 20 operations each. Loop unrolled.
 	_R0(a,b,c,d,e, 0); _R0(e,a,b,c,d, 1); _R0(d,e,a,b,c, 2); _R0(c,d,e,a,b, 3);
@@ -129,12 +133,12 @@ void CSHA1::Transform(unsigned long state[5], unsigned char buffer[64])
 	_R4(d,e,a,b,c,72); _R4(c,d,e,a,b,73); _R4(b,c,d,e,a,74); _R4(a,b,c,d,e,75);
 	_R4(e,a,b,c,d,76); _R4(d,e,a,b,c,77); _R4(c,d,e,a,b,78); _R4(b,c,d,e,a,79);
 
-	// Add the working vars back into state[]
-	state[0] += a;
-	state[1] += b;
-	state[2] += c;
-	state[3] += d;
-	state[4] += e;
+	// Add the working vars back into state[] (mod 2^32)
+	state[0] = ( state[0] + a ) & 0xFFFFFFFFul;
+	state[1] = ( state[1] + b ) & 0xFFFFFFFFul;
+	state[2] = ( state[2] + c ) & 0xFFFFFFFFul;
+	state[3] = ( state[3] + d ) & 0xFFFFFFFFul;
+	state[4] = ( state[4] + e ) & 0xFFFFFFFFul;
 
 	// Wipe variables
 	a = b = c = d = e = 0;
@@ -151,7 +155,13 @@ void CSHA1::Update(unsigned char *data, unsigned int len)
 
 	j = (m_count[0] >> 3) & 63;
 
-	if((m_count[0] += len << 3) < (len << 3)) m_count[1]++;
+	// Bit count is 32-bit in [0] with carry into [1] (explicit on LP64,
+	// where unsigned long would not wrap at 2^32).
+	{
+		unsigned long old = m_count[0];
+		m_count[0] = ( m_count[0] + ( (unsigned long)len << 3 ) ) & 0xFFFFFFFFul;
+		if ( m_count[0] < old ) m_count[1]++;
+	}
 
 	m_count[1] += (len >> 29);
 

@@ -97,7 +97,7 @@ bool netadr_t::IsReservedAdr () const
 		if ( (ip[0] == 10) ||									// 10.x.x.x is reserved
 			 (ip[0] == 127) ||									// 127.x.x.x 
 			 (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) ||	// 172.16.x.x  - 172.31.x.x 
-			 (ip[0] == 192 && ip[1] >= 168) ) 					// 192.168.x.x
+			 (ip[0] == 192 && ip[1] == 168) ) 					// 192.168.x.x (RFC1918; was >=168)
 			return true;
 	}
 	return false;
@@ -222,7 +222,9 @@ void netadr_t::ToSockadr (struct sockaddr * s) const
 	{
 		((struct sockaddr_in*)s)->sin_family = AF_INET;
 		((struct sockaddr_in*)s)->sin_port = port;
-		((struct sockaddr_in*)s)->sin_addr.s_addr = INADDR_LOOPBACK ;
+		// s_addr is network byte order; INADDR_LOOPBACK is a host-order
+		// constant (0x7f000001), so store htonl() of it (127.0.0.1).
+		((struct sockaddr_in*)s)->sin_addr.s_addr = htonl( INADDR_LOOPBACK ) ;
 	}
 }
 
