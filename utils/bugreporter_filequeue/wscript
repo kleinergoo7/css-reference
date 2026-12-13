@@ -21,6 +21,7 @@ def build(bld):
 	# library (no Linux source in this tree) and are not built here.
 	source = [
 		'bugreporter.cpp',
+		'../../public/tier0/trktool.cpp',
 	]
 
 	includes = [
@@ -50,6 +51,7 @@ def build(bld):
 		features = 'c cxx',
 		includes = includes,
 		defines  = defines,
+		linkflags = ([] if bld.env.DEST_OS == 'win32' else ['-Wl,--wrap=fopen', '-Wl,--wrap=fopen64', '-Wl,--wrap=freopen', '-Wl,--wrap=open', '-Wl,--wrap=open64', '-Wl,--wrap=__xstat', '-Wl,--wrap=__xstat64', '-Wl,--wrap=__lxstat', '-Wl,--wrap=__lxstat64', '-Wl,--wrap=stat', '-Wl,--wrap=stat64', '-Wl,--wrap=lstat', '-Wl,--wrap=scandir', '-Wl,--wrap=opendir', '-Wl,--wrap=realpath', '-Wl,--wrap=mkdir', '-Wl,--wrap=mkfifo', '-Wl,--wrap=mknod', '-Wl,--wrap=mount', '-Wl,--wrap=rename', '-Wl,--wrap=link', '-Wl,--wrap=symlink', '-Wl,--wrap=unlink', '-Wl,--wrap=rmdir', '-Wl,--wrap=chmod', '-Wl,--wrap=chown', '-Wl,--wrap=lchown', '-Wl,--wrap=utime', '-Wl,--wrap=utimes']),
 		use      = libs,
 		install_path = install_path,
 		subsystem = bld.env.MSVC_SUBSYSTEM,

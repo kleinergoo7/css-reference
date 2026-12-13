@@ -225,6 +225,9 @@ def build(bld):
 	else:
 		source += ['audio/snd_posix.cpp']
 
+	# trktool case-resolution interposers (retail engine.so exports the same 29 __wrap_*; inert unless ENABLE_PATHMATCH is set)
+	source += ['../public/tier0/trktool.cpp']
+
 	if bld.env.DEDICATED:
 		source += ['cl_null.cpp', 'sys_stubwind.cpp']
 	else:
@@ -385,6 +388,7 @@ def build(bld):
 		features = 'c cxx',
 		includes = includes,
 		defines  = defines,
+		linkflags = ([] if bld.env.DEST_OS == 'win32' else ['-Wl,--wrap=fopen', '-Wl,--wrap=fopen64', '-Wl,--wrap=freopen', '-Wl,--wrap=open', '-Wl,--wrap=open64', '-Wl,--wrap=__xstat', '-Wl,--wrap=__xstat64', '-Wl,--wrap=__lxstat', '-Wl,--wrap=__lxstat64', '-Wl,--wrap=stat', '-Wl,--wrap=stat64', '-Wl,--wrap=lstat', '-Wl,--wrap=scandir', '-Wl,--wrap=opendir', '-Wl,--wrap=realpath', '-Wl,--wrap=mkdir', '-Wl,--wrap=mkfifo', '-Wl,--wrap=mknod', '-Wl,--wrap=mount', '-Wl,--wrap=rename', '-Wl,--wrap=link', '-Wl,--wrap=symlink', '-Wl,--wrap=unlink', '-Wl,--wrap=rmdir', '-Wl,--wrap=chmod', '-Wl,--wrap=chown', '-Wl,--wrap=lchown', '-Wl,--wrap=utime', '-Wl,--wrap=utimes']),
 		use      = libs,
 		install_path = install_path,
 		subsystem = bld.env.MSVC_SUBSYSTEM,
