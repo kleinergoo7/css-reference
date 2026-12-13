@@ -607,7 +607,6 @@ const char		   *UTIL_GetActiveHolidayString();
 
 CBaseEntity *UTIL_FindEntityProcedural( const char *szName, CBaseEntity *pSearchingEntity, CBaseEntity *pActivator, CBaseEntity *pCaller );
 
-CBaseEntity *UTIL_FindEntityByName( const char* szName );
 CBaseEntity *UTIL_FindEntityByName( CBaseEntity *pStartEntity, const char *szName, CBaseEntity *pSearchingEntity = NULL, CBaseEntity *pActivator = NULL, CBaseEntity *pCaller = NULL );
 
 CBaseEntity *UTIL_FindEntityByClassname( CBaseEntity *pStartEntity, const char *szName );

@@ -1265,23 +1265,6 @@ CBaseEntity *UTIL_FindEntityProcedural( const char *szName, CBaseEntity *pSearch
 	return NULL;
 }
 
-/*
-	TODO_ENHANCED: use hashed entity names
-*/
-CBaseEntity* UTIL_FindEntityByName(const char* szName)
-{
-	for ( auto pEntity = ClientEntityList().FirstBaseEntity(); pEntity != NULL;
-		  pEntity	   = ClientEntityList().NextBaseEntity( pEntity ) )
-	{
-		if ( FStrEq( pEntity->GetEntityName(), szName ) )
-		{
-			return pEntity->GetBaseEntity();
-		}
-	}
-
-	return NULL;
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: Iterates the entities with a given name.
 // Input  : pStartEntity - Last entity found, NULL to start a new iteration.
@@ -1316,7 +1299,11 @@ CBaseEntity *UTIL_FindEntityByName( CBaseEntity *pStartEntity, const char *szNam
 			continue;
 		}
 
+#ifdef CLIENT_DLL
+		string_t szEntityName = NULL_STRING; // client entities carry no networked name (baseline has no client name search)
+#else
 		string_t szEntityName = ent->GetEntityName();
+#endif
 
 		if (FStrEq(szEntityName, szName))
         {

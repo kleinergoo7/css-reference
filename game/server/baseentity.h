@@ -1811,7 +1811,7 @@ private:
 public:
 	// Accessors for above
 	static int						GetPredictionRandomSeed( void );
-	static void						SetPredictionRandomSeed( int randomSeed );
+	static void						SetPredictionRandomSeed( const CUserCmd *cmd );
 	static CBasePlayer				*GetPredictionPlayer( void );
 	static void						SetPredictionPlayer( CBasePlayer *player );
 

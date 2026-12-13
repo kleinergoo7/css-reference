@@ -17,7 +17,6 @@
 #include "tier1/strtools.h"
 #include "tier0/icommandline.h"
 #include "dt_common_eng.h"
-#include "common.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -194,7 +193,7 @@ static bool MatchRecvPropsToSendProps_R( CUtlRBTree< MatchingProp_t, unsigned sh
 		SendProp *pSendProp = &pSendTable->m_pProps[i];
 
 		if ( pSendProp->IsExcludeProp() || pSendProp->IsInsideArray() )
-            continue;
+			continue;
 
 		// Find a RecvProp by the same name and type.
 		RecvProp *pRecvProp = 0;
@@ -425,10 +424,7 @@ bool RecvTable_CreateDecoders( const CStandardSendProxies *pSendProxies, bool bA
 	// First, now that we've supposedly received all the SendTables that we need,
 	// set their datatable child pointers.
 	if ( !SetupClientSendTableHierarchy() )
-	{
-		Msg( "[DT_DEBUG] SetupClientSendTableHierarchy failed\n" );
 		return false;
-	}
 
 	FOR_EACH_LL( g_RecvDecoders, i )
 	{
@@ -438,27 +434,18 @@ bool RecvTable_CreateDecoders( const CStandardSendProxies *pSendProxies, bool bA
 		// It should already have been linked to its ClientSendTable.
 		Assert( pDecoder->m_pClientSendTable );
 		if ( !pDecoder->m_pClientSendTable )
-		{
-			Msg( "[DT_DEBUG] null ClientSendTable for decoder\n" );
 			return false;
-		}
 
 
 		// For each decoder, precalculate the SendTable's flat property list.
 		if ( !pDecoder->m_Precalc.SetupFlatPropertyArray() )
-		{
-			Msg( "[DT_DEBUG] SetupFlatPropertyArray failed for %s\n", pDecoder->GetSendTable()->m_pNetTableName );
 			return false;
-		}
 
 		CUtlRBTree< MatchingProp_t, unsigned short >	PropLookup( 0, 0, MatchingProp_t::LessFunc );
 
 		// Now match RecvProp with SendProps.
 		if ( !MatchRecvPropsToSendProps_R( PropLookup, pDecoder->GetSendTable()->m_pNetTableName, pDecoder->GetSendTable(), FindRecvTable( pDecoder->GetSendTable()->m_pNetTableName ), bAllowMismatches, pAnyMismatches ) )
-		{
-			Msg( "[DT_DEBUG] MatchRecvPropsToSendProps_R failed for %s\n", pDecoder->GetSendTable()->m_pNetTableName );
 			return false;
-		}
 	
 		// Now fill out the matching RecvProp array.
 		CSendTablePrecalc *pPrecalc = &pDecoder->m_Precalc;
@@ -677,8 +664,6 @@ void RecvTable_CopyEncoding( RecvTable *pTable, bf_read *pIn, bf_write *pOut, in
 {
 	RecvTable_MergeDeltas( pTable, NULL, pIn, pOut, objectID );
 }
-
-
 
 
 

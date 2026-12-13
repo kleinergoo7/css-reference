@@ -318,10 +318,10 @@ void* SendProxy_SendLocalDataTable( const SendProp *pProp, const void *pStruct, 
 float AssignRangeMultiplier( int nBits, double range )
 {
 	uint32 iHighValue;
-	if ( nBits == 32 )
+	if ( nBits < 0 || nBits >= 32 )
 		iHighValue = 0xFFFFFFFE;
 	else
-		iHighValue = ((1 << (uint32)nBits) - 1);
+		iHighValue = ((1u << (uint32)nBits) - 1);
 
 	float fHighLowMul = iHighValue / range;
 	if ( CloseEnough( range, 0 ) )
